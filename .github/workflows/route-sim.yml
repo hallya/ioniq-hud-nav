@@ -6,6 +6,10 @@ on:
   push:
     branches: ["sim/**"]
 
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: write
 
@@ -151,9 +155,10 @@ jobs:
           for u in "5000/route/v1/driving/2.35,48.85;4.83,45.76?overview=false" "5001/route/v1/driving/2.35,48.85;4.83,45.76?overview=false" \
                    "8989/route?point=48.85,2.35&point=45.76,4.83&profile=car&instructions=false&heading=180&pass_through=true&ch.disable=true"; do
             for i in $(seq 90); do curl -sfg "http://127.0.0.1:$u" > /tmp/ok.json && break; sleep 2; done
-            curl -sSg "http://127.0.0.1:$u" | head -c 160; echo
+            test -s /tmp/ok.json || { echo "::error::no answer from ${u%%\?*}"; tail -5 /tmp/osrm.log /tmp/osrm2.log /tmp/gh.log; exit 1; }
+            head -c 160 /tmp/ok.json; echo
+            rm /tmp/ok.json
           done
-          curl -sfg "http://127.0.0.1:8989/health" > /dev/null || { tail -20 /tmp/gh.log; exit 1; }
           free -g | head -2
       - name: Simulate
         run: python scripts/sim/sim_follow.py "$DATA" "results/${{ matrix.set }}" --nav ${{ matrix.nav }} --trips $TRIPS ${{ matrix.set == 'check' && '--check' || '' }}
@@ -171,6 +176,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           path: scripts/sim/results/follow
