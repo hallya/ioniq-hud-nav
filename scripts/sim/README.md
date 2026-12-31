@@ -19,7 +19,7 @@ Tuned on 100 trips, then checked on 100 others that share no city pair with them
 | 8 km jam the nav does not know | 286 | 0 % | 76 % | 81 % |
 | Another road chosen, 30 % different or more | 157 | 2 % | 77 % | 78 % |
 
-Success = the nav drives 97 % of the chosen route (2 km at each end left out), less than 2 km extra, outside the jam. Even when it fails, the nav drives 96 to 98 % of the chosen route on average. It avoids the jam in 88 % of the runs with two points, against 1 % with the charger alone, and in 94 % with as many points as needed. Two points are enough for 94 % of the runs. 17 of the 443 runs with points still drive more than 5 km extra (45 with points on the middle of the road).
+Success = the nav drives 97 % of the chosen route (2 km at each end left out), less than 2 km extra, outside the jam. Over all runs with two points allowed, the nav drives 96 to 99 % of the chosen route on average, depending on the scene. It avoids the jam in 88 % of the runs with two points, against 1 % with the charger alone, and in 94 % with as many points as needed. Two points are enough for 94 % of the runs. 17 of the 443 runs with points still drive more than 5 km extra (45 with points on the middle of the road).
 
 Full tables: `results/check/summary.md`, `results/tuning/summary.md`.
 
