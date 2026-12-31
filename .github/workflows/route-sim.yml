@@ -120,11 +120,11 @@ jobs:
       fail-fast: false
       matrix:
         nav: [osrm, osrm2, gh]
-        set: [tuning]
+        set: [tuning, check]
         part: [0/5, 1/5, 2/5, 3/5, 4/5]
         learn: [10]
     env:
-      TRIPS: 90
+      TRIPS: 100
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -352,10 +352,14 @@ class App:
             if not beam or (len(before[0]) > 0 and price(beam[0]) > min(map(price, before)) - 0.2 and price(beam[0]) > min(map(price, seen))):
                 break
         best = min(seen, key=price)
-        if self.others:  # equally good for the likely habits: take the one that also holds the unlikely ones
-            even = sorted((x for x in seen if seen[x][0] < seen[best][0] + 0.4), key=price)[:6]
-            if len(even) > 1:
-                best = min(even, key=lambda x: price(x) + 0.15 * self.tries([(o, 1 / len(self.others)) for o in self.others], ref, time, x, a, head)[0])
+        even = sorted((x for x in seen if seen[x][0] < seen[best][0] + 0.4), key=price)[:6]
+        if best and len(even) > 1 and not callable(self.models[0][0]):
+            # Equally good so far: take the one that stands small position errors, and also holds the unlikely habits.
+            def doubt(x):
+                shaky = st.mean(self.tries(self.models[:1], ref, time, x, a, head)[0] / self.models[0][1] for _ in range(4))
+                rare = self.tries([(o, 1 / len(self.others)) for o in self.others], ref, time, x, a, head)[0] if self.others else 0
+                return price(x) + 0.5 * shaky + 0.15 * rare
+            best = min(even, key=doubt)
         return best, seen[best][0]
 
 
