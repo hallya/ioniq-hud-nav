@@ -1,22 +1,22 @@
-Nav played by osrm2: 60 trips, 441 runs, 1 runs could not be routed, 95 legs without a scene.
+Nav played by osrm2: 90 trips, 646 runs, 1 runs could not be routed, 148 legs without a scene.
 
 Less than 2 min lost against the chosen route, traffic included:
 
 | Scene | Runs | none | two | learn | check | loop | known |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| clear | 179 | 98.3 % | 98.3 % | 98.3 % | 99.4 % | 98.9 % | 100.0 % |
-| jam | 174 | 1.1 % | 85.1 % | 63.2 % | 66.1 % | 86.2 % | 98.3 % |
-| slow | 88 | 5.7 % | 86.4 % | 77.3 % | 79.5 % | 94.3 % | 100.0 % |
-| all | 441 | 41.5 % | 90.7 % | 80.3 % | 82.3 % | 93.0 % | 99.3 % |
+| clear | 265 | 98.9 % | 98.9 % | 99.2 % | 99.6 % | 99.6 % | 100.0 % |
+| jam | 257 | 1.2 % | 83.3 % | 91.1 % | 92.2 % | 91.8 % | 98.4 % |
+| slow | 124 | 4.0 % | 87.9 % | 92.7 % | 95.2 % | 92.7 % | 100.0 % |
+| all | 646 | 41.8 % | 90.6 % | 94.7 % | 95.8 % | 95.2 % | 99.4 % |
 
 | All scenes | none | two | learn | check | loop | known |
 | --- | --- | --- | --- | --- | --- | --- |
-| 97 % of the chosen route, < 2 km extra | 39.7 % | 84.1 % | 71.0 % | 78.2 % | 86.8 % | 90.5 % |
-| Less than 5 min lost | 42.4 % | 94.1 % | 83.9 % | 84.8 % | 94.8 % | 99.5 % |
-| Mean share of the chosen route | 79.6 % | 97.7 % | 94.3 % | 95.6 % | 97.7 % | 98.6 % |
-| Mean minutes lost | 8.6 | 1.0 | 2.3 | 2.2 | 0.6 | -0.2 |
-| Worst minutes lost | 28 | 42 | 34 | 34 | 32 | 8 |
+| 97 % of the chosen route, < 2 km extra | 40.4 % | 84.1 % | 85.1 % | 88.5 % | 88.2 % | 90.1 % |
+| Less than 5 min lost | 42.7 % | 94.3 % | 97.1 % | 96.6 % | 96.4 % | 100.0 % |
+| Mean share of the chosen route | 81.1 % | 98.1 % | 97.9 % | 98.1 % | 98.0 % | 98.7 % |
+| Mean minutes lost | 8.5 | 1.1 | 0.3 | 0.4 | 0.4 | -0.3 |
+| Worst minutes lost | 35 | 30 | 41 | 35 | 35 | 4 |
 
-Sends before leaving: 1 in 84 % of the runs, mean 1.31. More than two points planned in 48 %, none in 5 %. Sends on the road: none in 54 %, mean 1.08, most 10. Timing check: 0.0 % of the km could not be matched to a road; most minutes gained in normal traffic, which should be near zero: 3.9.
+Sends before leaving: 1 in 85 % of the runs, mean 1.32. Points: two in 12 %, none in 39 %. Sends on the road: none in 94 %, mean 0.09, most 4. Timing check: 0.0 % of the km could not be matched to a road; most minutes gained in normal traffic, which should be near zero: 3.9.
 
-Learned on 10 legs: {'use_distance': 0, 'use_highways': 0.5, 'use_tolls': 0.5, 'top_speed': 140} reproduces 100.0 % of the nav's own roads there, the plain setting 100.0 %.
+Learned on 10 legs: {'use_distance': 0, 'use_highways': 0.5, 'use_tolls': 0.5, 'maneuver_penalty': 5, 'top_speed': 140} reproduces 100.0 % of the nav's own roads there, the plain setting 100.0 %.
