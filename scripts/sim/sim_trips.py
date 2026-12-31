@@ -9,7 +9,7 @@ Each charging leg is run three times:
   jam      about 8 km of the normal route are blocked, the chosen route goes around, the nav does not know
   variant  the chosen route is one of the planner's alternatives, on another road for 30 % of the way or more
 
-  python3 sim_trips.py DATA_DIR OUT_DIR [--trips 100] [--jobs 4] [--osrm http://127.0.0.1:5000]
+  python3 sim_trips.py DATA_DIR OUT_DIR [--check] [--trips 100] [--jobs 4] [--osrm http://127.0.0.1:5000]
 """
 import argparse
 import json
@@ -220,11 +220,11 @@ def run_leg(job):
         return dict(meta, scene=scene, error=f"{type(e).__name__}: {str(e)[:120]}")
 
 
-def pick_trips(n, seed=2026):
+def pick_trips(n, seed=2026, avoid=()):
     rng = random.Random(seed)
     pairs = [(x, y) for x in CITIES for y in CITIES if x != y and 110 < crow(CITIES[x], CITIES[y]) < 700]
     rng.shuffle(pairs)
-    used, seen, out = dict.fromkeys(CITIES, 0), set(), []
+    used, seen, out = dict.fromkeys(CITIES, 0), {frozenset(t) for t in avoid}, []
     cap = math.ceil(2 * n / len(CITIES)) + 2
     for x, y in pairs:
         if frozenset((x, y)) in seen or used[x] >= cap or used[y] >= cap:
@@ -309,16 +309,19 @@ def main():
     p.add_argument("out")
     p.add_argument("--trips", type=int, default=100)
     p.add_argument("--jobs", type=int, default=4)
+    p.add_argument("--check", action="store_true", help="other trips than the ones the method was tuned on")
     p.add_argument("--osrm", default="http://127.0.0.1:5000")
     a = p.parse_args()
     init(a.data, a.osrm)
     stations = json.load(open(f"{a.data}/chargers.json"))
     tree = STRtree([Point(s[0], s[1]) for s in stations])
     trips, jobs = pick_trips(a.trips), []
+    if a.check:
+        trips = pick_trips(a.trips, 2027, trips)
     for t, trip in enumerate(trips):
         for k, (u, v) in enumerate(split(trip, tree, stations)):
             for i, scene in enumerate(SCENES):
-                jobs.append((u[:2], v[:2], scene, 1000 * t + 10 * k + i, dict(trip=f"{trip[0]} - {trip[1]}", leg=k + 1, start=u[2], end=v[2])))
+                jobs.append((u[:2], v[:2], scene, 1000 * t + 10 * k + i + 10**6 * a.check, dict(trip=f"{trip[0]} - {trip[1]}", leg=k + 1, start=u[2], end=v[2])))
     print(f"{len(trips)} trips, {len(jobs)} runs, {len(stations)} fast chargers", flush=True)
     with Pool(a.jobs, init, (a.data, a.osrm)) as pool:
         rows = []
