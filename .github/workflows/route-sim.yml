@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 300
     env:
-      DATA: ${{ github.workspace }}/../sim-data
+      DATA: /home/runner/sim-data
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -23,10 +23,10 @@ jobs:
           python-version: "3.12"
       - run: pip install -q pyvalhalla==3.9.3 osrm-bindings==26.10.0 osmium==4.4.0 shapely==2.*
       - id: cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
-          path: ${{ github.workspace }}/../sim-data
-          key: france-roads-v1
+          path: /home/runner/sim-data
+          key: france-roads-v2
       - name: Download and build the map
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
@@ -58,6 +58,11 @@ jobs:
           python -m osrm partition osrm/map.osrm | tail -1
           python -m osrm customize osrm/map.osrm | tail -1
           rm osrm/map.osm.pbf stations.osm.pbf && du -sh .
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /home/runner/sim-data
+          key: france-roads-v2
       - name: Simulate
         run: |
           set -euo pipefail

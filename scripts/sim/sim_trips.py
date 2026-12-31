@@ -5,9 +5,9 @@ OSRM, an unrelated engine with its own speeds, plays the car's nav. The app neve
 it places its points with Valhalla variants only, as the real app cannot see the nav's route.
 
 Each charging leg is run three times:
-  clear   the chosen route is the normal fastest one
-  jam     about 8 km of the normal route are blocked, the chosen route goes around, the nav does not know
-  axis    the middle half of the normal route is blocked, the chosen route takes another road altogether
+  clear    the chosen route is the normal fastest one
+  jam      about 8 km of the normal route are blocked, the chosen route goes around, the nav does not know
+  variant  the chosen route is one of the planner's alternatives, on another road for 30 % of the way or more
 
   python3 sim_trips.py DATA_DIR OUT_DIR [--trips 100] [--jobs 4] [--osrm http://127.0.0.1:5000]
 """
@@ -37,7 +37,7 @@ CITIES = {
 }
 # What the nav plausibly does, most likely first: the plain fastest route settles its points before the others.
 STAND = [{}, {"use_highways": 1.0}, {"maneuver_penalty": 30}, {"top_speed": 110}]
-SCENES = ("clear", "jam", "axis")
+SCENES = ("clear", "jam", "variant")
 LEG_KM, NEAR_M, ENDS_M, SHIFT_M = 200, 1500, 2000, 6
 RIGHT_M = 10  # points go this far to the right of the road, away from the opposite carriageway
 A = OSRM = None
@@ -81,14 +81,18 @@ class Frame:
         return p.x / self.kx, p.y / self.ky
 
 
-def valhalla_route(pts, opt, blocked=()):
+def valhalla_route(pts, opt, blocked=(), alternates=0):
     q = {"locations": [{"lon": x, "lat": y, "type": "break"} for x, y in pts], "costing": "auto",
          "costing_options": {"auto": opt}, "directions_type": "none"}
     if blocked:
         q["exclude_polygons"] = [[[x + 80 / 78000 * math.cos(t), y + 80 / 110570 * math.sin(t)]
                                   for t in (k * math.pi / 2 for k in range(5))] for x, y in blocked]
-    trip = json.loads(A.route(json.dumps(q)))["trip"]
-    return [p for leg in trip["legs"] for p in decode(leg["shape"])], trip["summary"]["time"] / 60
+    if alternates:
+        q["alternates"] = alternates
+    res = json.loads(A.route(json.dumps(q)))
+    trips = [t["trip"] for t in (res, *res.get("alternates", []))]
+    out = [([p for leg in t["legs"] for p in decode(leg["shape"])], t["summary"]["time"] / 60) for t in trips]
+    return out if alternates else out[0]
 
 
 def osrm_route(pts):
@@ -118,17 +122,41 @@ def beside(ref, s, right=RIGHT_M):
     return Point(m.x + right * (q.y - p.y) / d, m.y - right * (q.x - p.x) / d)
 
 
-def choose(ref, frame, a, b, limit=8):
-    """Points in order of importance: first those the plain fastest route needs, then the other stand-ins."""
+def turn(a, b):
+    return abs((a - b + 180) % 360 - 180)
+
+
+def clear_spot(ref, frame, s, e):
+    """Where to put a point between s and e: the place whose nearest other road is the farthest.
+
+    Another road next to the point (opposite carriageway, crossing, ramp) is what can catch it by mistake.
+    """
+    best = None
+    for k in range(13):
+        at = s + (e - s) * (0.2 + 0.05 * k)
+        lon, lat = frame.lonlat(beside(ref, at))
+        p, q = ref.interpolate(max(0, at - 15)), ref.interpolate(min(ref.length, at + 15))
+        way = math.degrees(math.atan2(q.x - p.x, q.y - p.y)) % 360
+        found = json.loads(A.locate(json.dumps({"locations": [{"lon": lon, "lat": lat, "radius": 70}], "costing": "auto", "verbose": True})))
+        edges = found[0].get("edges") or []
+        others = [x["distance"] for x in edges if turn(x["heading"], way) > 25 and not (turn(x["heading"], way) > 155 and x["distance"] < RIGHT_M + 4)]
+        room = min([70, *others])
+        if best is None or room > best[0] + 5:
+            best = (room, at)
+    return best[1]
+
+
+def choose(ref, frame, a, b, stand, limit, careful=True):
+    """Points in order of importance: the first stand-in's needs are settled before the next one's."""
     at = []
-    for opt in STAND:
+    for i, opt in enumerate(stand):
         while len(at) < limit:
-            via = [frame.lonlat(beside(ref, s)) for s in sorted(at)]
-            g = [(x, y) for x, y in gaps(ref, frame.line(valhalla_route([a, *via, b], opt)[0]))
-                 if not any(abs((x + y) / 2 - z) < 300 for z in at)]
+            via = [frame.lonlat(beside(ref, s, RIGHT_M if careful else 0)) for s in sorted(at)]
+            g = [(x, y) for x, y in gaps(ref, frame.line(valhalla_route([a, *via, b], opt)[0]), least=400 if i == 0 else 10_000)
+                 if not any(x - 300 < z < y + 300 for z in at)]
             if not g:
                 break
-            at.append((g[0][0] + g[0][1]) / 2)
+            at.append(clear_spot(ref, frame, *g[0]) if careful else (g[0][0] + g[0][1]) / 2)
     return at
 
 
@@ -142,10 +170,17 @@ def run_leg(job):
         if scene == "jam":
             c = rng.uniform(0.25, 0.75) * normal.length
             blocked = [frame.lonlat(normal.interpolate(c + k)) for k in (-4000, 0, 4000)]
-        elif scene == "axis":
-            n = max(3, min(12, int(normal.length / 2 / 8000)))
-            blocked = [frame.lonlat(normal.interpolate(normal.length * (0.25 + 0.5 * k / (n - 1)))) for k in range(n)]
-        pts, minutes = valhalla_route([a, b], {}, blocked)
+        if scene == "variant":
+            others = []
+            for pts, minutes in valhalla_route([a, b], {}, alternates=3)[1:]:
+                line = frame.line(pts)
+                if sum(e - s for s, e in gaps(line, normal)) > 0.3 * line.length:
+                    others.append((minutes, pts))
+            if not others:
+                return dict(meta, scene=scene, skipped="no alternative")
+            minutes, pts = min(others)
+        else:
+            pts, minutes = valhalla_route([a, b], {}, blocked)
         ref = frame.line(pts)
         jams = [Point(x * frame.kx, y * frame.ky) for x, y in blocked]
 
@@ -161,9 +196,11 @@ def run_leg(job):
             return dict(share=round(1 - miss / ref.length, 4), extra=round(extra, 2), jam=hit, via=[[round(v, 5) for v in p] for p in via],
                         ok=miss < 0.03 * ref.length and extra < 2 and not hit)
 
-        at = choose(ref, frame, a, b)
-        res = dict(meta, scene=scene, km=round(ref.length / 1000, 1), min=round(minutes), points=len(at),
-                   none=score([]), two=score(at[:2]), slide=score(at), middle=score(at[:2], 0))
+        plain = choose(ref, frame, a, b, STAND[:1], 8)
+        more = choose(ref, frame, a, b, STAND, 2)
+        naive = choose(ref, frame, a, b, STAND[:1], 2, careful=False)
+        res = dict(meta, scene=scene, km=round(ref.length / 1000, 1), min=round(minutes), normal_km=round(normal.length / 1000, 1), points=len(plain),
+                   none=score([]), two=score(plain[:2]), slide=score(plain), more=score(more), naive=score(naive, 0))
         res["line"] = [[round(v, 4) for v in frame.lonlat(Point(c))] for c in ref.simplify(150).coords]
         return res
     except Exception as e:  # one leg that cannot be routed must not stop the run, it is counted
@@ -223,22 +260,32 @@ def pct(rows, f):
 
 
 def report(rows, trips):
-    good, bad = [r for r in rows if "error" not in r], [r for r in rows if "error" in r]
-    out = [f"{len(trips)} trips, {len(good) // len(SCENES)} charging legs, {len(good)} runs, median leg {st.median(r['km'] for r in good):.0f} km, {len(bad)} runs failed to route", "",
-           "| Scene | Runs | Charger only | 2 points, one send | Sliding | Still hits the jam: charger only | with 2 points | Points needed (median, p90, max) | 2 are enough |",
-           "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+    skipped, bad = [r for r in rows if "skipped" in r], [r for r in rows if "error" in r]
+    good = [r for r in rows if "error" not in r and "skipped" not in r]
+    legs = len({(r["trip"], r["leg"]) for r in rows})
+    out = [f"{len(trips)} trips, {legs} charging legs, {len(good)} runs, median leg {st.median(r['km'] for r in good):.0f} km. "
+           f"{len(skipped)} legs have no alternative road, {len(bad)} runs could not be routed.", "",
+           "Runs where the nav drives the chosen route (97 % of it, less than 2 km extra, outside the jam):", "",
+           "| Scene | Runs | Charger only | Up to 2 points | As many as needed (sliding) | Points needed: median, p90, max | 2 are enough |",
+           "| --- | --- | --- | --- | --- | --- | --- |"]
     for sc in (*SCENES, "all"):
         g = [r for r in good if sc in (r["scene"], "all")]
+        if not g:
+            continue
         p = sorted(r["points"] for r in g)
-        jam = [r for r in g if r["scene"] != "clear"]
-        out.append(f"| {sc} | {len(g)} | {pct(g, lambda r: r['none']['ok']):.0f} % | {pct(g, lambda r: r['two']['ok']):.0f} % | {pct(g, lambda r: r['slide']['ok']):.0f} % | "
-                   f"{pct(jam, lambda r: r['none']['jam']):.0f} % | {pct(jam, lambda r: r['two']['jam']):.0f} % | {st.median(p):.0f}, {p[int(.9 * len(p))]}, {p[-1]} | {pct(g, lambda r: r['points'] <= 2):.0f} % |")
-    f = [r for r in good if not r["two"]["ok"]]
-    with_pts = [r for r in good if r["points"]]
-    turn = lambda k: sum(r[k]["extra"] > 5 for r in with_pts)
-    out += ["", f"Points {RIGHT_M} m to the right of the road: {turn('two')} runs of {len(with_pts)} drive more than 5 km extra. Points on the middle of the road: {turn('middle')}."]
-    out += ["", f"Failures with 2 points: {len(f)}. Road left: {sum(r['two']['share'] < .97 for r in f)}. More than 2 km extra on the right road (turning back to reach a point): "
-            f"{sum(r['two']['share'] >= .97 and r['two']['extra'] >= 2 for r in f)}."]
+        out.append(f"| {sc} | {len(g)} | " + " | ".join(f"{pct(g, lambda r: r[k]['ok']):.0f} %" for k in ("none", "two", "slide"))
+                   + f" | {st.median(p):.0f}, {p[int(.9 * len(p))]}, {p[-1]} | {pct(g, lambda r: r['points'] <= 2):.0f} % |")
+    out += ["", "Average share of the chosen route driven, and runs that still drive into the jam:", "",
+            "| Scene | Charger only | Up to 2 points | Sliding | In the jam: charger only | up to 2 points | sliding |", "| --- | --- | --- | --- | --- | --- | --- |"]
+    for sc in SCENES:
+        g = [r for r in good if sc == r["scene"]]
+        if g:
+            out.append(f"| {sc} | " + " | ".join(f"{100 * st.mean(r[k]['share'] for r in g):.0f} %" for k in ("none", "two", "slide")) + " | "
+                       + " | ".join(f"{pct(g, lambda r: r[k]['jam']):.0f} %" if sc == "jam" else "-" for k in ("none", "two", "slide")) + " |")
+    far = lambda k: sum(r[k]["extra"] > 5 and r["points"] > 0 for r in good)
+    out += ["", f"More than 5 km extra, on {sum(r['points'] > 0 for r in good)} runs with points: {far('two')} with points beside the road at a clear spot, "
+            f"{far('naive')} with points on the middle of the road, anywhere.",
+            f"Spending spare points on less likely routes: {pct(good, lambda r: r['more']['ok']):.0f} % instead of {pct(good, lambda r: r['two']['ok']):.0f} %."]
     return "\n".join(out)
 
 
