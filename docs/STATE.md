@@ -41,9 +41,10 @@ Options, later: live charger occupancy; Google Maps itself in the HUD (needs an 
 
 **Route follow** (feasibility, 2026-12-31; `scripts/sim/README.md`)
 - Nothing exposes the route the car's nav computed: Hyundai's EU API (upstream `f98e9df`) can only send. So the app cannot compare the two routes; it guesses where the nav could leave ours, with stand-in planners, and puts a point there.
-- Simulated on the real road network of France, 100 trips unseen while tuning, an unrelated engine as the nav: 92 % of legs follow with the charger alone in normal traffic; with a jam the nav does not know, 0 % alone and 76 % with two points (88 % avoid the jam); 77 % when another road is chosen.
-- Rules: no point when the plain fastest route is the chosen one; else at most two, near the middle of the stretch where it leaves ours, 10 m to the right of the road, away from any other road.
-- Needs two things from step 3: Google's route without traffic (the stand-in for the nav, one more request) and the roads around a candidate point (a small file of safe spots per road section, built from OpenStreetMap in CI like the chargers).
+- Simulated on the real road network of France, 100 trips unseen while tuning, three different engines as the nav; success = less than 2 min lost, traffic included: **99.2, 97.6 and 96.8 %** (simple two-point rule: 95, 89 and 71 %; charger alone: about 40 %).
+- Method: learn the nav's habits from about 10 driven legs; try at most two points on the likeliest habits; compare the distance the car shows before leaving; correct on the road when the car leaves the route. 93-97 % of legs need one send.
+- Needs a planner with adjustable settings next to Google, because Google cannot imitate the nav: Valhalla, free, on the phone (Rallista/valhalla-mobile runs on iOS against tiles on the device). To verify in step 3: size of the tiles for France and Europe, time for a few hundred routes, access to all costing options. Fallback: the user's NAS.
+- Needs one input from the driver before leaving: does the car show the expected distance, and if not, which one.
 - The car's manual allows two waypoints. The charger must stay the final destination, or the car does not precondition.
 - Each send needed a tap on the car's screen in step 0, and Hyundai's servers limit requests per hour and per day: send at the start of a leg, then only if the best route changes or a real divergence remains after the two points.
 
@@ -66,7 +67,7 @@ Options, later: live charger occupancy; Google Maps itself in the HUD (needs an 
 4. IONIQ 6 consumption model (77.4 kWh RWD, 18" wheels): speed, elevation, temperature, climate; cite the reference values used.
 5. DC charging curve for the 77.4 kWh pack (power by SoC, cold-battery effect).
 6. Planner on synthetic routes: SoC and its age + chargers -> stops and arrival SoC; under 50 ms on the phone, benchmark in CI.
-7. Safe-spot file for points, same weekly build as the chargers; then the point chooser in the core (port of `scripts/sim/sim_trips.py`), once routes exist.
+7. Safe-spot file for points, same weekly build as the chargers; then habits, point chooser, distance check and correction in the core (port of `scripts/sim/sim_follow.py`), once routes and the on-device planner exist.
 
 **Step 1, when the car is back** (user)
 1. Preconditioning: battery cold, SoC above 25 %, option on, fast charger 30 min away or more, sent from myHyundai. If nothing starts, pick the same charger in the car's nav: if that heats, the send is the problem.
