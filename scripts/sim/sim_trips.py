@@ -126,14 +126,14 @@ def turn(a, b):
     return abs((a - b + 180) % 360 - 180)
 
 
-def clear_spot(ref, frame, s, e):
-    """Where to put a point between s and e: the place whose nearest other road is the farthest.
+def clear_spot(ref, frame, s, e, around=0.5):
+    """Where to put a point between s and e: near `around` (0 to 1), where no other road is close.
 
     Another road next to the point (opposite carriageway, crossing, ramp) is what can catch it by mistake.
     """
     best = None
     for k in range(13):
-        at = s + (e - s) * (0.2 + 0.05 * k)
+        at = s + (e - s) * (around + 0.02 * ((k + 1) // 2) * (-1) ** k)
         lon, lat = frame.lonlat(beside(ref, at))
         p, q = ref.interpolate(max(0, at - 15)), ref.interpolate(min(ref.length, at + 15))
         way = math.degrees(math.atan2(q.x - p.x, q.y - p.y)) % 360
@@ -141,8 +141,10 @@ def clear_spot(ref, frame, s, e):
         edges = found[0].get("edges") or []
         others = [x["distance"] for x in edges if turn(x["heading"], way) > 25 and not (turn(x["heading"], way) > 155 and x["distance"] < RIGHT_M + 4)]
         room = min([70, *others])
-        if best is None or room > best[0] + 5:
+        if best is None or room > best[0] + 10:
             best = (room, at)
+        if room >= 40:
+            break
     return best[1]
 
 
@@ -157,6 +159,17 @@ def choose(ref, frame, a, b, stand, limit, careful=True):
             if not g:
                 break
             at.append(clear_spot(ref, frame, *g[0]) if careful else (g[0][0] + g[0][1]) / 2)
+    return at
+
+
+def lock(ref, frame, a, b):
+    """Two points: when one is enough for the plain fastest route, use both to hold the nav on that stretch."""
+    g = gaps(ref, frame.line(valhalla_route([a, b], {})[0]))
+    if not g:
+        return []
+    (s, e), at = g[0], choose(ref, frame, a, b, STAND[:1], 2)
+    if len(at) == 1 and e - s > 4000:
+        return [clear_spot(ref, frame, s, e, 0.3), clear_spot(ref, frame, s, e, 0.7)]
     return at
 
 
@@ -197,10 +210,10 @@ def run_leg(job):
                         ok=miss < 0.03 * ref.length and extra < 2 and not hit)
 
         plain = choose(ref, frame, a, b, STAND[:1], 8)
-        more = choose(ref, frame, a, b, STAND, 2)
+        held = lock(ref, frame, a, b)
         naive = choose(ref, frame, a, b, STAND[:1], 2, careful=False)
         res = dict(meta, scene=scene, km=round(ref.length / 1000, 1), min=round(minutes), normal_km=round(normal.length / 1000, 1), points=len(plain),
-                   none=score([]), two=score(plain[:2]), slide=score(plain), more=score(more), naive=score(naive, 0))
+                   none=score([]), two=score(plain[:2]), slide=score(plain), lock=score(held), naive=score(naive, 0))
         res["line"] = [[round(v, 4) for v in frame.lonlat(Point(c))] for c in ref.simplify(150).coords]
         return res
     except Exception as e:  # one leg that cannot be routed must not stop the run, it is counted
@@ -285,7 +298,8 @@ def report(rows, trips):
     far = lambda k: sum(r[k]["extra"] > 5 and r["points"] > 0 for r in good)
     out += ["", f"More than 5 km extra, on {sum(r['points'] > 0 for r in good)} runs with points: {far('two')} with points beside the road at a clear spot, "
             f"{far('naive')} with points on the middle of the road, anywhere.",
-            f"Spending spare points on less likely routes: {pct(good, lambda r: r['more']['ok']):.0f} % instead of {pct(good, lambda r: r['two']['ok']):.0f} %."]
+            "Runs that follow, up to 2 points: " + "; ".join(f"{sc} {name} {pct([r for r in good if r['scene'] == sc], lambda r: r[k]['ok']):.0f} %"
+                                                        for sc in SCENES[1:] for k, name in (("naive", "anywhere"), ("two", "clear spot"), ("lock", "both on the main stretch"))) + "."]
     return "\n".join(out)
 
 
