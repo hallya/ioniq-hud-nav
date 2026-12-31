@@ -35,9 +35,11 @@ CITIES = {
     "La Rochelle": (-1.1508, 46.1603), "Annecy": (6.1294, 45.8992), "Pau": (-0.3708, 43.2951), "Biarritz": (-1.5586, 43.4832),
     "Chambery": (5.9178, 45.5646), "Troyes": (4.0744, 48.2973), "Bourges": (2.3988, 47.0810), "Valence": (4.8924, 44.9334),
 }
-STAND = [{}, {"use_highways": 1.0, "maneuver_penalty": 0}, {"use_highways": 0.3, "maneuver_penalty": 20}, {"top_speed": 100}]
+# What the nav plausibly does, most likely first: the plain fastest route settles its points before the others.
+STAND = [{}, {"use_highways": 1.0}, {"maneuver_penalty": 30}, {"top_speed": 110}]
 SCENES = ("clear", "jam", "axis")
 LEG_KM, NEAR_M, ENDS_M, SHIFT_M = 200, 1500, 2000, 6
+RIGHT_M = 10  # points go this far to the right of the road, away from the opposite carriageway
 A = OSRM = None
 
 
@@ -84,7 +86,7 @@ def valhalla_route(pts, opt, blocked=()):
          "costing_options": {"auto": opt}, "directions_type": "none"}
     if blocked:
         q["exclude_polygons"] = [[[x + 80 / 78000 * math.cos(t), y + 80 / 110570 * math.sin(t)]
-                                  for t in (k * math.pi / 4 for k in range(9))] for x, y in blocked]
+                                  for t in (k * math.pi / 2 for k in range(5))] for x, y in blocked]
     trip = json.loads(A.route(json.dumps(q)))["trip"]
     return [p for leg in trip["legs"] for p in decode(leg["shape"])], trip["summary"]["time"] / 60
 
@@ -109,20 +111,24 @@ def gaps(ref, other, tol=30, least=400):
     return sorted(out, key=lambda x: x[0] - x[1])
 
 
+def beside(ref, s, right=RIGHT_M):
+    """A point next to ref at distance s, on the right-hand side of travel."""
+    p, q = ref.interpolate(max(0, s - 15)), ref.interpolate(min(ref.length, s + 15))
+    d, m = math.hypot(q.x - p.x, q.y - p.y) or 1, ref.interpolate(s)
+    return Point(m.x + right * (q.y - p.y) / d, m.y - right * (q.x - p.x) / d)
+
+
 def choose(ref, frame, a, b, limit=8):
+    """Points in order of importance: first those the plain fastest route needs, then the other stand-ins."""
     at = []
-    while len(at) < limit:
-        worst = None
-        for opt in STAND:
-            g = gaps(ref, frame.line(valhalla_route([a] + [frame.lonlat(ref.interpolate(s)) for s in sorted(at)] + [b], opt)[0]))
-            if g and (worst is None or g[0][1] - g[0][0] > worst[1] - worst[0]):
-                worst = g[0]
-        if worst is None:
-            break
-        s = (worst[0] + worst[1]) / 2
-        if any(abs(s - x) < 300 for x in at):
-            break
-        at.append(s)
+    for opt in STAND:
+        while len(at) < limit:
+            via = [frame.lonlat(beside(ref, s)) for s in sorted(at)]
+            g = [(x, y) for x, y in gaps(ref, frame.line(valhalla_route([a, *via, b], opt)[0]))
+                 if not any(abs((x + y) / 2 - z) < 300 for z in at)]
+            if not g:
+                break
+            at.append((g[0][0] + g[0][1]) / 2)
     return at
 
 
@@ -143,9 +149,9 @@ def run_leg(job):
         ref = frame.line(pts)
         jams = [Point(x * frame.kx, y * frame.ky) for x, y in blocked]
 
-        def score(at):
+        def score(at, right=RIGHT_M):
             shift = [(rng.gauss(0, SHIFT_M), rng.gauss(0, SHIFT_M)) for _ in at]
-            via = [ref.interpolate(s) for s in sorted(at)]
+            via = [beside(ref, s, right) for s in sorted(at)]
             via = [frame.lonlat(Point(p.x + dx, p.y + dy)) for p, (dx, dy) in zip(via, shift)]
             nav = frame.line(osrm_route([a] + via + [b]))
             g = gaps(ref, nav)
@@ -157,7 +163,7 @@ def run_leg(job):
 
         at = choose(ref, frame, a, b)
         res = dict(meta, scene=scene, km=round(ref.length / 1000, 1), min=round(minutes), points=len(at),
-                   none=score([]), two=score(at[:2]), slide=score(at))
+                   none=score([]), two=score(at[:2]), slide=score(at), middle=score(at[:2], 0))
         res["line"] = [[round(v, 4) for v in frame.lonlat(Point(c))] for c in ref.simplify(150).coords]
         return res
     except Exception as e:  # one leg that cannot be routed must not stop the run, it is counted
@@ -228,6 +234,9 @@ def report(rows, trips):
         out.append(f"| {sc} | {len(g)} | {pct(g, lambda r: r['none']['ok']):.0f} % | {pct(g, lambda r: r['two']['ok']):.0f} % | {pct(g, lambda r: r['slide']['ok']):.0f} % | "
                    f"{pct(jam, lambda r: r['none']['jam']):.0f} % | {pct(jam, lambda r: r['two']['jam']):.0f} % | {st.median(p):.0f}, {p[int(.9 * len(p))]}, {p[-1]} | {pct(g, lambda r: r['points'] <= 2):.0f} % |")
     f = [r for r in good if not r["two"]["ok"]]
+    with_pts = [r for r in good if r["points"]]
+    turn = lambda k: sum(r[k]["extra"] > 5 for r in with_pts)
+    out += ["", f"Points {RIGHT_M} m to the right of the road: {turn('two')} runs of {len(with_pts)} drive more than 5 km extra. Points on the middle of the road: {turn('middle')}."]
     out += ["", f"Failures with 2 points: {len(f)}. Road left: {sum(r['two']['share'] < .97 for r in f)}. More than 2 km extra on the right road (turning back to reach a point): "
             f"{sum(r['two']['share'] >= .97 and r['two']['extra'] >= 2 for r in f)}."]
     return "\n".join(out)

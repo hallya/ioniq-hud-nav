@@ -61,6 +61,12 @@ jobs:
       - name: Simulate
         run: |
           set -euo pipefail
+          python - "$DATA/valhalla.json" <<'PY'
+          import json, sys
+          c = json.load(open(sys.argv[1]))
+          c["service_limits"].update({k: 100000 for k in c["service_limits"] if k.startswith("max_exclude_polygons")})
+          json.dump(c, open(sys.argv[1], "w"))
+          PY
           python -m osrm routed --algorithm mld --max-viaroute-size 50 -p 5000 "$DATA/osrm/map.osrm" > /tmp/osrm.log 2>&1 &
           for i in $(seq 60); do curl -sf "http://127.0.0.1:5000/route/v1/driving/2.35,48.85;4.83,45.76?overview=false" > /dev/null && break; sleep 2; done
           python scripts/sim/sim_trips.py "$DATA" scripts/sim/results --trips 100 --jobs 4 | tee sim.log
