@@ -1,22 +1,27 @@
 """How reliable can the route follow get? Same real trips as sim_trips.py, better methods, three different navs.
 
 Valhalla plays Google: it chooses the route, and its times plus the simulated traffic are the truth.
-The car's nav is played by OSRM, by OSRM with other habits, or by GraphHopper. The app never sees the nav that is
-being tested: it guesses with Valhalla variants and with the engine of the other family.
+The car's nav is played by OSRM, by OSRM with other habits, or by GraphHopper.
 
 Methods, each one on top of the previous one:
   none   charger only
   two    sim_trips.py: at most two points, against the plain fastest route
-  best   at most two points, searched so that every guessed nav follows, 6 m map errors included
-  check  the driver compares the distance the car shows with the app's; if it is off, the app sends other points
-  loop   the phone sees the car leave the route, computes the best route from there and sends it again
+  learn  the app has seen the nav drive 10 other legs and keeps the planner settings that imitate it best; it tries
+         points on those models and keeps the ones that lose the least time, none when none is needed
+  check  the driver compares the distance the car shows with the one the app expects; if it is off, other points are sent
+  loop   on the road: next points sent when more than two are needed, and when the car leaves the route the app takes the
+         best route from there and sends it again, if that saves more than a minute
+  known  not a method: "learn" with the tested nav itself as the model, the ceiling of any learning
 
 Traffic: jam = 8 km that cost 30 min more; slow = the normal road costs enough for another road to win by 10 min.
 "Good" = less than 2 min lost against the chosen route, traffic included.
+Legs start and end on the road next to the charger: the map has no service roads, so the charger itself could be
+joined from the wrong side of a motorway.
 
   python3 sim_follow.py DATA_DIR OUT_DIR --nav osrm|osrm2|gh [--check] [--trips 100] [--jobs 4]
 """
 import argparse
+import bisect
 import itertools
 import json
 import math
@@ -32,12 +37,13 @@ from shapely.geometry import LineString, Point
 from shapely.ops import substring
 
 URL = {"osrm": "http://127.0.0.1:5000", "osrm2": "http://127.0.0.1:5001", "gh": "http://127.0.0.1:8989"}
-GUESS = [{}, {"use_highways": 1.0, "top_speed": 110}, {"use_highways": 0.25}, {"maneuver_penalty": 40}]
+LIB = [dict(use_distance=d, use_highways=h, use_tolls=t, top_speed=v)
+       for d, h, t, v in itertools.product((0, 0.05, 0.15, 0.3, 0.6), (0.2, 0.5, 1.0), (0.1, 0.5, 1.0), (100, 140))]
 SCENES = ("clear", "jam", "slow")
-METHODS = ("none", "two", "best", "check", "loop")
+METHODS = ("none", "two", "learn", "check", "loop", "known")
 JAM_MIN, SLOW_GAIN, GOOD_MIN = 30, 10, 2
 OFF_M, SEEN_M, REACT_M = 80, 400, 600  # off the route by 80 m for 400 m, then 600 m to compute, send and accept
-MAX_SENDS = 8
+MAX_POINTS, MAX_SENDS, LEARN_LEGS, MODELS = 6, 12, 10, 3
 
 
 def http(url):
@@ -51,7 +57,7 @@ def nav_route(nav, pts, head=None):
         q = "&".join(f"point={y:.6f},{x:.6f}" for x, y in pts)
         if head is not None:
             q += f"&heading={head:.0f}"
-        p = http(f"{URL['gh']}/route?{q}&profile=car&instructions=false&points_encoded=false&pass_through=true&ch.disable=true")
+        p = http(f"{URL['gh']}/route?{q}&profile=car&instructions=false&points_encoded=false&way_point_max_distance=0&pass_through=true&ch.disable=true")
         return [tuple(c[:2]) for c in p["paths"][0]["points"]["coordinates"]]
     q = ";".join(f"{x:.6f},{y:.6f}" for x, y in pts) + "?overview=full&geometries=polyline6&continue_straight=true"
     if head is not None:
@@ -103,64 +109,6 @@ def minutes_of(pts, most=400):
     return m1 + m2, k1 + k2
 
 
-class World:
-    """One charging leg, its traffic and its chosen route."""
-
-    def __init__(self, a, b, scene, rng):
-        self.a, self.b, self.rng = a, b, rng
-        self.f = T.Frame((a[1] + b[1]) / 2)
-        pts, base = plan([a, b], {})[0]
-        normal = self.f.line(pts)
-        self.avoid, self.slow, self.rate, self.why = [], None, 0, None
-        if scene == "jam":
-            c = rng.uniform(0.25, 0.75) * normal.length
-            self.slow, self.rate = substring(normal, c - 4000, c + 4000), JAM_MIN / 8000
-            self.avoid = [self.f.lonlat(self.slow.interpolate(k * 800)) for k in range(11)]
-            pts, m = plan([a, b], {}, self.avoid)[0]
-            if m - base > JAM_MIN - 3:
-                self.why = "sitting in the jam is as fast"
-        elif scene == "slow":
-            others = []
-            for p, m in plan([a, b], {}, alternates=3)[1:]:
-                line = self.f.line(p)
-                if sum(e - s for s, e in T.gaps(line, normal)) > 0.3 * line.length:
-                    others.append((m, p, line))
-            if not others:
-                self.why = "no alternative"
-                return
-            m, pts, line = min(others, key=lambda o: o[0])
-            self.slow = normal.difference(line.buffer(60))
-            self.rate = (m - base + SLOW_GAIN) / self.slow.length
-        self.pts, self.ref = pts, self.f.line(pts)
-        self.normal_km = normal.length / 1000
-        if self.slow is not None:
-            self.zone = self.slow.buffer(25)
-        m, loose = minutes_of(pts)
-        self.time = m + self.traffic(self.ref)
-        self.fit = loose  # km of the chosen route timed by guess
-
-    def traffic(self, line):
-        """Minutes lost in traffic; crossing over the slow road does not count."""
-        if self.slow is None:
-            return 0
-        part = line.intersection(self.zone)
-        return self.rate * sum(g.length for g in getattr(part, "geoms", [part]) if g.length > 200)
-
-    def best_from(self, p, head):
-        """What Google answers when asked again from here, traffic included."""
-        opts = []
-        for avoid in {(), tuple(self.avoid)}:
-            try:
-                for pts, m in plan([p, self.b], {}, avoid, head, 0 if avoid or self.avoid else 2 if self.slow is not None else 0):
-                    opts.append((m + self.traffic(self.f.line(pts)), pts))
-            except Exception:  # no way around from here
-                pass
-        return self.f.line(min(opts, key=lambda o: o[0])[1]) if opts else None
-
-    def lonlats(self, line):
-        return [self.f.lonlat(Point(c)) for c in line.coords]
-
-
 def bearing(line, s):
     p, q = line.interpolate(max(0, s - 20)), line.interpolate(min(line.length, s + 20))
     return math.degrees(math.atan2(q.x - p.x, q.y - p.y)) % 360
@@ -170,75 +118,191 @@ def blur(rng, p):
     return Point(p.x + rng.gauss(0, T.SHIFT_M), p.y + rng.gauss(0, T.SHIFT_M))
 
 
-def cost(w, ref, line):
-    """How bad a guessed path is, in minutes, with what the app knows: traffic, extra length, share off the route."""
-    miss = sum(e - s for s, e in T.gaps(ref, line)) / 1000
-    return min(20, max(0, w.traffic(line) - w.traffic(ref)) + 0.8 * max(0, (line.length - ref.length) / 1000) + 0.06 * miss)
+class World:
+    """One charging leg, its traffic and its chosen route."""
 
+    def __init__(self, a, b, scene, rng):
+        self.rng, self.f = rng, T.Frame((a[1] + b[1]) / 2)
+        self.avoid, self.slow, self.rate, self.why, self.scene = [], None, 0, None, scene
+        road = self.f.line(plan([a, b], {})[0][0])
+        s, e = T.clear_spot(road, self.f, 500, 5000), T.clear_spot(road, self.f, road.length - 5000, road.length - 500)
+        self.a, self.b, self.head = self.f.lonlat(T.beside(road, s)), self.f.lonlat(T.beside(road, e)), bearing(road, s)
+        pts, base = plan([self.a, self.b], {}, (), self.head)[0]
+        normal = self.f.line(pts)
+        if scene == "jam":
+            c = rng.uniform(0.25, 0.75) * normal.length
+            self.slow, self.rate = substring(normal, c - 4000, c + 4000), JAM_MIN / 8000
+            self.avoid = [self.f.lonlat(self.slow.interpolate(k * 800)) for k in range(11)]
+            pts, m = plan([self.a, self.b], {}, self.avoid, self.head)[0]
+            if m - base > JAM_MIN - 3:
+                self.why = "sitting in the jam is as fast"
+        elif scene == "slow":
+            others = []
+            for p, m in plan([self.a, self.b], {}, (), self.head, alternates=3)[1:]:
+                line = self.f.line(p)
+                if sum(e - s for s, e in T.gaps(line, normal)) > 0.3 * line.length:
+                    others.append((m, p, line))
+            if not others:
+                self.why = "no alternative"
+                return
+            m, pts, line = min(others, key=lambda o: o[0])
+            self.slow = normal.difference(line.buffer(60))
+            self.rate = (m - base + SLOW_GAIN) / self.slow.length
+        if self.slow is not None:
+            self.zone = self.slow.buffer(25)
+        self.ref = self.f.line(pts)
+        self.clock = self.watch(pts)
 
-def rank(w, ref, a, head, engine, wide=True):
-    """Sets of at most two points, best first, as positions on ref."""
-    f, rng = w.f, random.Random(7)
-    guess = [lambda via, o=o: plan([a, *via, w.b], o, (), head)[0][0] for o in GUESS] + [lambda via: nav_route(engine, [a, *via, w.b], head)]
+    def watch(self, pts):
+        """Minutes driven at each distance along a route of the planner, without traffic."""
+        q = {"shape": [{"lon": x, "lat": y} for x, y in pts], "costing": "auto", "shape_match": "edge_walk",
+             "filters": {"attributes": ["node.elapsed_time", "edge.end_shape_index"], "action": "include"}}
+        ref = self.f.line(pts)
+        try:
+            edges = json.loads(T.A.trace_attributes(json.dumps(q)))["edges"]
+            at, run = [0], 0
+            for p, q in zip(ref.coords, ref.coords[1:]):
+                run += math.dist(p, q)
+                at.append(run)
+            marks = [(0, 0)] + [(at[e["end_shape_index"]], e["end_node"]["elapsed_time"] / 60) for e in edges if "elapsed_time" in e.get("end_node", {})]
+            if marks[-1][0] < ref.length:
+                (x0, t0), (x1, t1) = marks[-2:]
+                marks.append((ref.length, t1 + (ref.length - x1) * (t1 - t0) / max(1, x1 - x0)))
+        except Exception:
+            marks = [(0, 0), (ref.length, minutes_of(pts)[0])]
+        return marks
 
-    def bad(at):
-        out = []
-        for g in guess:
-            via = [f.lonlat(blur(rng, T.beside(ref, s))) for s in at]
+    def at(self, s, clock):
+        i = min(max(1, bisect.bisect_left(clock, (s, -1))), len(clock) - 1)
+        (x0, t0), (x1, t1) = clock[i - 1], clock[i]
+        return t0 + (t1 - t0) * (s - x0) / max(0.001, x1 - x0)
+
+    def lost(self, line):
+        """(minutes lost against the chosen route, km timed by guess). Only what differs from it is timed again."""
+        pts, ref, total, loose = [Point(c) for c in line.coords], self.ref, 0, 0
+        near = [ref.distance(p) < 20 for p in pts]
+        s = [ref.project(p) if n else None for p, n in zip(pts, near)]
+        i = 0
+        while i < len(pts) - 1:
+            j = i + 1
+            if near[i] and near[j] and abs(s[j] - s[i]) < 100 + 2 * pts[i].distance(pts[j]):
+                total += abs(self.at(s[j], self.clock) - self.at(s[i], self.clock))
+            else:
+                while j < len(pts) - 1 and not near[j]:
+                    j += 1
+                m, k = minutes_of([self.f.lonlat(p) for p in pts[i:j + 1]])
+                total, loose = total + m, loose + k
+            i = j
+        return total - self.clock[-1][1] + self.traffic(line) - self.traffic(ref), loose
+
+    def traffic(self, line):
+        """Minutes lost in traffic; crossing over the slow road does not count."""
+        if self.slow is None:
+            return 0
+        part = line.intersection(self.zone)
+        return self.rate * sum(g.length for g in getattr(part, "geoms", [part]) if g.length > 200)
+
+    def best_from(self, p, head):
+        """What Google answers when asked again from here, traffic included: (line, minutes)."""
+        opts = []
+        for avoid in {(), tuple(self.avoid)}:
             try:
-                line = f.line(g(via))
-                out.append((cost(w, ref, line), line))
+                for pts, m in plan([p, self.b], {}, avoid, head, 2 if self.scene == "slow" else 0):
+                    line = self.f.line(pts)
+                    opts.append((m + self.traffic(line), line))
+            except Exception:  # no way around from here
+                pass
+        return min(opts, key=lambda o: o[0])[::-1] if opts else None
+
+
+def learn(nav, legs):
+    """Planner settings that best reproduce the nav's own routes on a few legs already driven."""
+    score = [0] * len(LIB)
+    for a, b in legs:
+        w = World(a, b, "clear", random.Random(0))
+        own = w.f.line(nav_route(nav, [w.a, w.b], w.head))
+        for i, o in enumerate(LIB):
+            line = w.f.line(plan([w.a, w.b], o, (), w.head)[0][0])
+            score[i] += 1 - sum(e - s for s, e in T.gaps(own, line)) / own.length
+    plain = dict(use_distance=0, use_highways=0.5, use_tolls=0.5, top_speed=140)
+    order = sorted(range(len(LIB)), key=lambda i: (-score[i], LIB[i] != plain))
+    return [LIB[i] for i in order[:MODELS]], score[order[0]] / len(legs), score[LIB.index(plain)] / len(legs)
+
+
+class App:
+    """What the phone can compute for one leg: models of the nav, and the points it would send."""
+
+    def __init__(self, w, models):
+        self.w, self.models, self.rng = w, models, random.Random(7)
+
+    def drives(self, model, ref, at, a, head):
+        """Path and minutes (traffic included) of a model through the points, with map errors."""
+        via = [self.w.f.lonlat(blur(self.rng, T.beside(ref, s))) for s in at]
+        if callable(model):
+            line = self.w.f.line(model([a, *via, self.w.b], head))
+            return line, self.w.lost(line)[0] + self.w.clock[-1][1] + self.w.traffic(self.w.ref)
+        pts, m = plan([a, *via, self.w.b], model, (), head)[0]
+        line = self.w.f.line(pts)
+        return line, m + self.w.traffic(line)
+
+    def tries(self, ref, time, at, a, head):
+        """(mean minutes lost over the models, path of the worst one)"""
+        out = []
+        for m in self.models:
+            try:
+                line, minutes = self.drives(m, ref, at, a, head)
+                out.append((min(30, max(0, minutes - time)), line))
             except Exception:
-                out.append((20, None))
-        return out
+                out.append((30, None))
+        return st.mean(x for x, _ in out), max(out, key=lambda o: o[0])[1]
 
-    def total(res, n):
-        c = [x for x, _ in res]
-        return st.mean(c) + 0.5 * max(c) + 0.3 * n
-
-    first = bad([])
-    sets = [(total(first, 0), ())]
-    if max(c for c, _ in first) < 1:
-        return sets
-    spots = {}
-    for i, (c, line) in enumerate(first):
-        if line is None or c < 0.5:
-            continue
-        for s, e in T.gaps(ref, line)[:3]:
-            for part in ((0.5,) if e - s < 6000 else (0.5, 0.2, 0.8)):
-                at = s + (e - s) * part
-                near = next((k for k in spots if abs(k - at) < max(1500, 0.08 * (e - s))), None)
-                spots[near if near is not None else at] = spots.get(near, 0) + (e - s) * (1 if part == 0.5 else 0.6)
-    top = sorted(spots, key=spots.get, reverse=True)[:8 if wide else 5]
-    top = [T.clear_spot(ref, f, max(0, s - 1500), min(ref.length, s + 1500)) for s in top]
-    ones = sorted((total(bad([s]), 1), (s,)) for s in top)
-    sets += ones
-    if ones and ones[0][0] > 0.8:
-        pairs = [tuple(sorted(p)) for p in itertools.combinations([s for _, (s,) in ones[:5]], 2) if abs(p[0] - p[1]) > 2000]
-        sets += [(total(bad(p), 2), p) for p in pairs[:10 if wide else 6]]
-    return sorted(sets)
+    def pick(self, ref, time, a, head, used=(), limit=MAX_POINTS):
+        """Add, move or drop points while it saves time on the models. Returns positions along ref and the expected loss."""
+        at, (loss, line) = (), self.tries(ref, time, (), a, head)
+        while loss > 0.7 and len(at) < limit and line is not None:
+            best = None
+            for s, e in T.gaps(ref, line)[:3]:
+                for part in (0.5, 0.25, 0.75, 0.1, 0.9) if e - s > 8000 else (0.5, 0.3, 0.7):
+                    x = s + (e - s) * part
+                    x = T.clear_spot(ref, self.w.f, max(300, x - 1500, s), min(ref.length - 300, x + 1500, e))
+                    if any(abs(x - u) < 2500 for u in used):
+                        continue
+                    for new in {tuple(sorted((*at, x))), tuple(sorted((*(z for z in at if not s - 1000 < z < e + 1000), x)))}:
+                        l, p = self.tries(ref, time, new, a, head)
+                        if best is None or l + 0.3 * len(new) < best[0] + 0.3 * len(best[2]):
+                            best = (l, p, new)
+            if best is None or best[0] > loss - 0.4:
+                break
+            loss, line, at = best
+        return at, loss
 
 
-def ask(w, nav, ref, at, a, head=None):
+def ask(w, nav, ref, at, a, head):
     """The nav's own path for the points at these positions, with the errors of another map."""
     via = [w.f.lonlat(blur(w.rng, T.beside(ref, s))) for s in at]
     return w.f.line(nav_route(nav, [a, *via, w.b], head))
 
 
-def checked(w, nav, ref, sets, a, head=None, tries=3):
-    """Send, compare the distance shown by the car, send the next different set if it is off."""
-    tried, used = [], []
-    for _, at in sets:
-        if any(len(at) == len(u) and all(abs(x - y) < 2000 for x, y in zip(at, u)) for u in used):
-            continue
-        used.append(at)
-        line = ask(w, nav, ref, at, a, head)
+def checked(w, app, nav, at, tries=3):
+    """Send, compare the distance shown by the car with the expected one, send other points if it is off."""
+    out, used, time = [], [], w.clock[-1][1] + w.traffic(w.ref)
+    while True:
+        line = ask(w, nav, w.ref, at[:2], w.a, w.head)
         shown = round(line.length / 1000 * (1 + w.rng.gauss(0, 0.002)))
-        off = abs(shown - ref.length / 1000)
-        tried.append((off, len(tried), line))
-        if off <= 1 + 0.003 * ref.length / 1000 or len(tried) == tries:
+        try:
+            want = [app.drives(m, w.ref, at[:2], w.a, w.head)[0].length / 1000 for m in app.models[:1]] + ([w.ref.length / 1000] if len(at) <= 2 else [])
+        except Exception:
+            want = [w.ref.length / 1000]
+        off = min(abs(shown - x) for x in want)
+        out.append((off, len(out), line, at))
+        if off <= 1 + 0.003 * w.ref.length / 1000 or len(out) == tries:
             break
-    return min(tried)[2], len(tried)
+        used += at
+        at, _ = app.pick(w.ref, time, w.a, w.head, used)
+        if not at or any(at == o[3] for o in out):
+            break
+    _, _, line, at = min(out, key=lambda o: o[:2])
+    return line, at, len(out)
 
 
 def leaves(path, ref):
@@ -249,57 +313,84 @@ def leaves(path, ref):
             off = 0
         else:
             off += 100
-            if off >= SEEN_M and s > 1000:
+            if off >= SEEN_M:
                 return s
         s += 100
     return None
 
 
-def drive(w, nav, engine, path):
-    """Follow the nav; each time it leaves the route, take the best route from there and send it again."""
-    ref, done, sends = w.ref, [], 0
+def drive(w, app, nav, path, at):
+    """Follow the nav; send the next points in time, and a new route when the car leaves the chosen one."""
+    ref, a, head, done, sends = w.ref, w.a, w.head, [], 0
     while sends < MAX_SENDS:
-        s = leaves(path, ref)
-        if s is None or s + REACT_M > path.length - 3000:
+        out = leaves(path, ref)
+        turn = path.project(T.beside(ref, at[0])) + 300 if len(at) > 2 else None
+        if out is not None and (turn is None or out < turn):
+            s = out + REACT_M
+            if s > path.length - 3000:
+                break
+            p, h = w.f.lonlat(path.interpolate(s)), bearing(path, s)
+            new = w.best_from(p, h)
+            if new is None:
+                break
+            left = [w.f.lonlat(T.beside(ref, x)) for x in at[:2] if path.project(T.beside(ref, x)) > s]
+            plan2, loss = app.pick(*new, p, h, limit=4)
+            try:  # does sending again beat letting the nav go on with the points it has?
+                pts, m = plan([p, *left, w.b], app.models[0], (), h)[0] if not callable(app.models[0]) else (None, 99)
+                stay = m + w.traffic(w.f.line(pts)) - new[1]
+            except Exception:
+                stay = 99
+            if stay < loss + 1:  # the nav is fine on its own from here: follow it, and watch for the next surprise
+                ref2 = w.f.line(pts)
+                if leaves(substring(path, s, path.length), ref2) is None:
+                    break
+                ref, at, a, head = ref2, (), p, h
+                done, path = done + list(substring(path, 0, s).coords), substring(path, s, path.length)
+                sends += 0.001  # not a send, but the loop must end
+                continue
+            done += list(substring(path, 0, s).coords)
+            ref, at, a, head = new[0], plan2, p, h
+        elif turn is not None and turn < path.length - 3000:
+            p, h = w.f.lonlat(path.interpolate(turn)), bearing(path, turn)
+            done += list(substring(path, 0, turn).coords)
+            at, a, head = at[1:], p, h
+        else:
             break
-        s += REACT_M
-        here, head = path.interpolate(s), bearing(path, s)
-        p = w.f.lonlat(here)
-        new = w.best_from(p, head)
-        if new is None:
-            break
-        sets = rank(w, new, p, head, engine, wide=False)
-        done += list(substring(path, 0, s).coords)
-        path, ref = ask(w, nav, new, sets[0][1], p, head), new
+        path = ask(w, nav, ref, at[:2], a, head)
         sends += 1
-    return LineString(done + list(path.coords)), sends
+    return LineString(done + list(path.coords)), int(sends)
 
 
 def run_leg(job):
-    a, b, scene, seed, nav, meta = job
-    engine = "osrm" if nav == "gh" else "gh"
+    a, b, scene, seed, nav, models, meta = job
     try:
         w = World(a, b, scene, random.Random(seed))
         if w.why:
             return dict(meta, scene=scene, skipped=w.why)
 
-        def score(line, sends=0):
+        def score(line, sends=1, **more):
             miss = sum(e - s for s, e in T.gaps(w.ref, line)) / w.ref.length
-            late, extra = w.traffic(line), (line.length - w.ref.length) / 1000
-            m, loose = minutes_of(w.lonlats(line))
-            return dict(lost=round(m + late - w.time, 1), late=round(late - w.traffic(w.ref), 1), share=round(1 - miss, 3), extra=round(extra, 1),
-                        sends=sends, loose=round(loose, 1))
+            lost, loose = w.lost(line)
+            return dict(lost=round(lost, 1), late=round(w.traffic(line) - w.traffic(w.ref), 1), share=round(1 - miss, 3),
+                        extra=round((line.length - w.ref.length) / 1000, 1), sends=sends, loose=round(loose, 1), **more)
 
-        old = T.choose(w.ref, w.f, a, b, T.STAND[:1], 2)
-        sets = rank(w, w.ref, a, None, engine)
-        res = dict(meta, scene=scene, km=round(w.ref.length / 1000, 1), min=round(w.time), points=len(sets[0][1]), guess=round(sets[0][0], 1))
-        res["none"] = score(ask(w, nav, w.ref, (), a), 1)
-        res["two"] = score(ask(w, nav, w.ref, sorted(old), a), 1)
-        res["best"] = score(ask(w, nav, w.ref, sets[0][1], a), 1)
-        path, n = checked(w, nav, w.ref, sets, a)
+        time = w.clock[-1][1] + w.traffic(w.ref)
+        app, best = App(w, models), App(w, [lambda pts, head: nav_route(nav, pts, head)] * 2)
+        old = T.choose(w.ref, w.f, w.a, w.b, T.STAND[:1], 2)
+        at, loss = app.pick(w.ref, time, w.a, w.head)
+        sure, _ = best.pick(w.ref, time, w.a, w.head, limit=2)
+        res = dict(meta, scene=scene, km=round(w.ref.length / 1000, 1), min=round(time), points=len(at), guess=round(loss, 1), at=[round(x) for x in at])
+        res["none"] = score(ask(w, nav, w.ref, (), w.a, w.head))
+        res["two"] = score(ask(w, nav, w.ref, sorted(old), w.a, w.head))
+        res["learn"] = score(ask(w, nav, w.ref, at[:2], w.a, w.head))
+        res["known"] = score(ask(w, nav, w.ref, sure, w.a, w.head))
+        path, used, n = checked(w, app, nav, at)
         res["check"] = score(path, n)
-        path, more = drive(w, nav, engine, path)
-        res["loop"] = dict(score(path, n + more), start=n, road=more)
+        end, more = drive(w, app, nav, path, used)
+        res["loop"] = score(end, n + more, start=n, road=more)
+        if res["loop"]["lost"] >= GOOD_MIN:
+            thin = lambda l: [[round(v, 5) for v in w.f.lonlat(Point(c))] for c in l.simplify(8).coords]
+            res["bad"] = dict(ref=thin(w.ref), first=thin(path), nav=thin(end), via=[[round(v, 5) for v in w.f.lonlat(w.ref.interpolate(x))] for x in used])
         return res
     except Exception as e:  # counted, never hidden
         return dict(meta, scene=scene, error=f"{type(e).__name__}: {str(e)[:160]}")
@@ -328,9 +419,9 @@ def report(rows, nav, trips):
     out.append("| Worst minutes lost | " + " | ".join(f"{max(r[m]['lost'] for r in ok):.0f}" for m in METHODS) + " |")
     road = [r["loop"]["road"] for r in ok]
     out += ["", f"Sends before leaving: 1 in {T.pct(ok, lambda r: r['loop']['start'] == 1):.0f} % of the runs, mean {st.mean(r['loop']['start'] for r in ok):.2f}. "
-            f"Sends on the road: none in {T.pct(ok, lambda r: r['loop']['road'] == 0):.0f} %, mean {st.mean(road):.2f}, most {max(road)}. "
+            f"More than two points planned in {T.pct(ok, lambda r: r['points'] > 2):.0f} %, none in {T.pct(ok, lambda r: r['points'] == 0):.0f} %. Sends on the road: none in {T.pct(ok, lambda r: r['loop']['road'] == 0):.0f} %, mean {st.mean(road):.2f}, most {max(road)}. "
             f"Timing check: {100 * sum(r['loop']['loose'] for r in ok) / sum(r['km'] for r in ok):.1f} % of the km could not be matched to a road; "
-            f"most minutes gained on the planner's own route, which should be near zero: {-min(r[m]['lost'] for r in ok for m in METHODS):.1f}."]
+            f"most minutes gained in normal traffic, which should be near zero: {-min([0] + [r[m]['lost'] for r in ok if r['scene'] == 'clear' for m in METHODS]):.1f}."]
     return "\n".join(out)
 
 
@@ -347,13 +438,16 @@ def main():
     stations = json.load(open(f"{a.data}/chargers.json"))
     tree = STRtree([Point(s[0], s[1]) for s in stations])
     trips = T.pick_trips(100)
-    if a.check:
-        trips = T.pick_trips(100, 2028, trips + T.pick_trips(100, 2027, trips))
+    legs = [(u[:2], v[:2]) for t in trips[:8] for u, v in T.split(t, tree, stations)][:LEARN_LEGS]
+    models, share, plain = learn(a.nav, legs)
+    told = f"Learned on {len(legs)} legs: {models[0]} reproduces {100 * share:.1f} % of the nav's own roads there, the plain setting {100 * plain:.1f} %."
+    print(told, flush=True)
+    trips = T.pick_trips(100, 2028, trips + T.pick_trips(100, 2027, trips)) if a.check else trips[8:]
     jobs = []
     for t, trip in enumerate(trips[:a.trips]):
         for k, (u, v) in enumerate(T.split(trip, tree, stations)):
             for i, scene in enumerate(SCENES):
-                jobs.append((u[:2], v[:2], scene, 1000 * t + 10 * k + i + 10**6 * a.check, a.nav, dict(trip=f"{trip[0]} - {trip[1]}", leg=k + 1, start=u[2], end=v[2])))
+                jobs.append((u[:2], v[:2], scene, 1000 * t + 10 * k + i + 10**6 * a.check, a.nav, models, dict(trip=f"{trip[0]} - {trip[1]}", leg=k + 1, start=u[2], end=v[2])))
     print(f"{len(trips[:a.trips])} trips, {len(jobs)} runs, nav {a.nav}", flush=True)
     rows = []
     with Pool(a.jobs, T.init, (a.data, URL["osrm"])) as pool:
@@ -364,7 +458,7 @@ def main():
     rows.sort(key=lambda r: (r["trip"], r["leg"], r["scene"]))
     Path(a.out).mkdir(parents=True, exist_ok=True)
     Path(a.out, f"{a.nav}.json").write_text("[\n" + ",\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n]\n")
-    text = report(rows, a.nav, len(trips[:a.trips]))
+    text = report(rows, a.nav, len(trips[:a.trips])) + "\n\n" + told
     Path(a.out, f"{a.nav}.md").write_text(text + "\n")
     print(text)
     if sum("error" in r for r in rows) > 0.05 * len(rows):

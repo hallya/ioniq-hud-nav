@@ -122,7 +122,7 @@ jobs:
         nav: [osrm, osrm2, gh]
         set: [tuning]
     env:
-      TRIPS: 30
+      TRIPS: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -161,7 +161,7 @@ jobs:
           done
           free -g | head -2
       - name: Simulate
-        run: python scripts/sim/sim_habits.py "$DATA" "results/habits" --nav ${{ matrix.nav }} --trips $TRIPS
+        run: python scripts/sim/sim_follow.py "$DATA" "results/${{ matrix.set }}" --nav ${{ matrix.nav }} --trips $TRIPS ${{ matrix.set == 'check' && '--check' || '' }}
       - if: always()
         run: cat results/*/*.md >> "$GITHUB_STEP_SUMMARY"
       - if: always()
