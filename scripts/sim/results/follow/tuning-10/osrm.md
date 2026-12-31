@@ -11,7 +11,7 @@ Less than 2 min lost against the chosen route, traffic included:
 
 | All scenes | none | two | learn | check | loop | known |
 | --- | --- | --- | --- | --- | --- | --- |
-| 97 % of the chosen route, < 2 km extra | 40.2 % | 89.1 % | 88.4 % | 89.0 % | 89.0 % | 89.7 % |
+| 97 % of the chosen route, < 2 km extra | 40.2 % | 89.1 % | 88.4 % | 88.8 % | 88.8 % | 89.7 % |
 | Less than 5 min lost | 42.7 % | 97.5 % | 99.6 % | 99.8 % | 99.8 % | 100.0 % |
 | Mean share of the chosen route | 80.4 % | 98.8 % | 98.5 % | 98.6 % | 98.6 % | 98.3 % |
 | Mean minutes lost | 8.5 | 0.4 | -0.1 | -0.2 | -0.2 | -0.3 |
