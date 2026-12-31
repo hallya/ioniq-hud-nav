@@ -12,3 +12,6 @@
 fixtures/private/
 /ffi/generated/
 __pycache__/
+
+# Raw simulation runs stay on the sim/ branches
+scripts/sim/results/*/runs.json

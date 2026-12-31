@@ -2,32 +2,38 @@
 
 Question: can the app make the car's own navigation follow a route chosen elsewhere, when nothing tells us which route the car computed?
 
-Method: one planner plays Google (it sees the true traffic), another plays the car's nav (a different view of the traffic, or none). The app never sees the nav's route. It guesses with stand-in planners, and adds a point in the middle of the longest stretch where a stand-in leaves the chosen route, until all of them follow it. Then the nav drives through those points to the charger.
+Method (`sim_trips.py`): 100 trips between real French cities, cut into charging legs of about 200 km at real fast chargers, on the full OpenStreetMap road network of France (tertiary roads and up). Valhalla plays Google. OSRM, an unrelated engine with its own speeds, plays the car's nav. The app never sees OSRM. Points reach the nav with a random 6 m error on each axis, as two maps never match exactly.
 
-```
-scripts/sim/fetch.sh
-python3 scripts/sim/sim_axes.py 400 3 0.35 0.0     # trips, seed, share of jammed roads, share of roads where the nav knows the traffic
-python3 scripts/sim/sim_streets.py 200 2
-```
+Rules the method ended up with:
+1. No point when the plain fastest route already is the chosen one. Spare points made things worse.
+2. Otherwise at most two points, near the middle of the longest stretches where the plain fastest route leaves the chosen one.
+3. The point sits 10 m to the right of the road, at a spot with no other road close by. On the middle of a motorway it can catch the opposite carriageway, and the nav drives to the next exit and back.
 
 ## Results (2026-12-31)
 
-Charging legs on French main roads, 400 per line, median about 240 km. Share of legs where the nav drives the chosen route (97 % of its length):
+Tuned on 100 trips, then checked on 100 others that share no city pair with them. The check counts:
 
-| Jammed roads | Nav's traffic | Charger only | At most 2 points, sent once | Sliding points |
+| Leg | Runs | Charger only | At most 2 points | As many points as needed |
 | --- | --- | --- | --- | --- |
-| 12 % | roughly right | 82 % | 96 % | 97 % |
-| 12 % | none | 71 % | 96 % | 98.5 % |
-| 35 % | roughly right | 71 % | 95 % | 96 % |
-| 35 % | none | 50 % | 95 % | 98.5 % |
+| Normal traffic | 288 | 92 % | 92 % (no point needed) | 92 % |
+| 8 km jam the nav does not know | 286 | 0 % | 76 % | 81 % |
+| Another road chosen, 30 % different or more | 157 | 2 % | 77 % | 78 % |
 
-Two points are enough for 92 to 94 % of the legs; the worst leg needed 5. In the last line, the mean time lost to the wrong route falls from 9.3 min to 0.7 min.
+Success = the nav drives 97 % of the chosen route (2 km at each end left out), less than 2 km extra, outside the jam. Even when it fails, the nav drives 96 to 98 % of the chosen route on average. It avoids the jam in 88 % of the runs with two points, against 1 % with the charger alone, and in 94 % with as many points as needed. Two points are enough for 94 % of the runs. 17 of the 443 runs with points still drive more than 5 km extra (45 with points on the middle of the road).
 
-Town trips on real streets (Utrecht, OpenStreetMap, 2 x 200 trips, 11-12 km): 28-32 % without points, 88-90 % with 2, 95-98 % sliding.
+Full tables: `results/check/summary.md`, `results/tuning/summary.md`.
 
 ## What this does not show
 
-- The French network holds main roads only (about 1,600 junctions) and the traffic is invented: fewer ways to differ than in reality.
-- Nothing here tests the car: whether it takes a list of points plus a charger, whether a send during guidance needs a tap, whether preconditioning still starts.
+- Traffic is simulated, not recorded, and the nav is assumed to ignore it. The real one has some live traffic.
+- OSRM is not Hyundai's nav. It stands for "another planner".
+- Trips start and end on main roads; the last streets are not tested.
+- Nothing here tests the car: whether it takes points plus a charger, whether a send during guidance needs a tap, whether preconditioning still starts.
 
-Data: Natural Earth (public domain), OpenStreetMap contributors (ODbL). Neither is stored in this repo.
+An earlier version (same day) reported 95-96 %. It used a coarse map and the same engine on both sides, and was too optimistic.
+
+## Run it
+
+Push to a branch named `sim/...`: the workflow `route-sim.yml` downloads France, builds both engines (about 25 min, then cached) and commits the results, raw runs included, to that branch.
+
+Data: OpenStreetMap contributors (ODbL), extract by Geofabrik.
