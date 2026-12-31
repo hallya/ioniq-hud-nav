@@ -112,7 +112,7 @@ jobs:
           path: /home/runner/sim-navs
           key: france-navs-v1
   run:
-    name: ${{ matrix.set }}, nav ${{ matrix.nav }}, part ${{ matrix.part }}
+    name: ${{ matrix.set }}, nav ${{ matrix.nav }}, part ${{ matrix.part }}, ${{ matrix.learn }} legs learned
     needs: [map, navs]
     runs-on: ubuntu-latest
     timeout-minutes: 350
@@ -122,6 +122,7 @@ jobs:
         nav: [osrm, osrm2, gh]
         set: [tuning]
         part: [0/3, 1/3, 2/3]
+        learn: [10, 30]
     env:
       TRIPS: 90
     steps:
@@ -162,7 +163,7 @@ jobs:
           done
           free -g | head -2
       - name: Simulate
-        run: python scripts/sim/sim_follow.py "$DATA" "results/${{ matrix.set }}" --nav ${{ matrix.nav }} --part ${{ matrix.part }} --trips $TRIPS ${{ matrix.set == 'check' && '--check' || '' }}
+        run: python scripts/sim/sim_follow.py "$DATA" "results/${{ matrix.set }}-${{ matrix.learn }}" --learn ${{ matrix.learn }} --nav ${{ matrix.nav }} --part ${{ matrix.part }} --trips $TRIPS ${{ matrix.set == 'check' && '--check' || '' }}
       - if: always()
         uses: actions/upload-artifact@v4
         with:
