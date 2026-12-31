@@ -161,7 +161,7 @@ jobs:
           done
           free -g | head -2
       - name: Simulate
-        run: python scripts/sim/sim_follow.py "$DATA" "results/${{ matrix.set }}" --nav ${{ matrix.nav }} --trips $TRIPS ${{ matrix.set == 'check' && '--check' || '' }}
+        run: python scripts/sim/sim_habits.py "$DATA" "results/habits" --nav ${{ matrix.nav }} --trips $TRIPS
       - if: always()
         run: cat results/*/*.md >> "$GITHUB_STEP_SUMMARY"
       - if: always()
