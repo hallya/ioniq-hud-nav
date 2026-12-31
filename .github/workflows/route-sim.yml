@@ -112,7 +112,7 @@ jobs:
           path: /home/runner/sim-navs
           key: france-navs-v1
   run:
-    name: ${{ matrix.set }}, nav ${{ matrix.nav }}
+    name: ${{ matrix.set }}, nav ${{ matrix.nav }}, part ${{ matrix.part }}
     needs: [map, navs]
     runs-on: ubuntu-latest
     timeout-minutes: 350
@@ -121,8 +121,9 @@ jobs:
       matrix:
         nav: [osrm, osrm2, gh]
         set: [tuning]
+        part: [0/3, 1/3, 2/3]
     env:
-      TRIPS: 60
+      TRIPS: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -161,13 +162,11 @@ jobs:
           done
           free -g | head -2
       - name: Simulate
-        run: python scripts/sim/sim_follow.py "$DATA" "results/${{ matrix.set }}" --nav ${{ matrix.nav }} --trips $TRIPS ${{ matrix.set == 'check' && '--check' || '' }}
-      - if: always()
-        run: cat results/*/*.md >> "$GITHUB_STEP_SUMMARY"
+        run: python scripts/sim/sim_follow.py "$DATA" "results/${{ matrix.set }}" --nav ${{ matrix.nav }} --part ${{ matrix.part }} --trips $TRIPS ${{ matrix.set == 'check' && '--check' || '' }}
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.set }}-${{ matrix.nav }}
+          name: results-${{ strategy.job-index }}
           path: results
   keep:
     name: Keep the results on this branch
@@ -184,6 +183,9 @@ jobs:
           path: scripts/sim/results/follow
           merge-multiple: true
       - run: |
+          pip install -q shapely==2.*
+          python scripts/sim/sim_follow.py --merge scripts/sim/results/follow
+          cat scripts/sim/results/follow/*/*.md >> "$GITHUB_STEP_SUMMARY"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -f scripts/sim/results/follow
