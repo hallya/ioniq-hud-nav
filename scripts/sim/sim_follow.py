@@ -223,32 +223,43 @@ def share(own, line):
 
 
 def learn(nav, legs):
-    """Planner settings that best reproduce the nav's own routes on a few legs already driven.
-
-    Returns up to 3 that imitate it best, and 3 that drive other roads: the insurance.
-    """
-    score, lines = [0] * len(LIB), [[] for _ in LIB]
+    """How much of the nav's own roads each planner setting reproduces on a few legs already driven: [(score, setting)]."""
+    score = [0] * len(LIB)
     for a, b in legs:
         w = World(a, b, "clear", random.Random(0))
         own = w.f.line(nav_route(nav, [w.a, w.b], w.head))
         for i, o in enumerate(LIB):
-            line = w.f.line(plan([w.a, w.b], o, (), w.head)[0][0])
-            lines[i].append(line)
-            score[i] += share(own, line) / len(legs)
-    order = sorted(range(len(LIB)), key=lambda i: (-score[i], LIB[i] != PLAIN))
-    close = [i for i in order if score[i] > score[order[0]] - 0.015][:3]
-    other = []
-    for i in order:
-        if len(other) < 3 and i not in close and all(st.mean(map(share, lines[k], lines[i])) < 0.98 for k in close + other):
-            other.append(i)
-    return ([LIB[i] for i in close], [LIB[i] for i in other]), score[order[0]], score[LIB.index(PLAIN)]
+            score[i] += share(own, w.f.line(plan([w.a, w.b], o, (), w.head)[0][0])) / len(legs)
+    return sorted(zip(score, LIB), key=lambda x: (-x[0], x[1] != PLAIN))
 
 
 class App:
     """What the phone can compute for one leg: models of the nav, and the points it would send."""
 
-    def __init__(self, w, models, others=()):
-        self.w, self.models, self.others, self.rng = w, models, others, random.Random(7)
+    def __init__(self, w, habits=(), nav=None):
+        self.w, self.habits, self.others, self.rng = w, habits, [], random.Random(7)
+        if nav:
+            self.models = [(nav, 0.5)] * 2
+            return
+        likely = [o for x, o in habits if x > habits[0][0] - 0.015][:60]
+        self.suppose(likely, w.a, w.head)
+        self.others = [o for _, o in habits if o not in likely][:3]
+
+    def suppose(self, settings, a, head):
+        """Keep one setting for each different road these settings would drive, weighted by how many agree."""
+        groups = []
+        for o in settings:
+            try:
+                line = self.w.f.line(plan([a, self.w.b], o, (), head)[0][0])
+            except Exception:
+                continue
+            same = next((g for g in groups if share(line, g[1]) > 0.99), None)
+            if same:
+                same[2] += 1
+            else:
+                groups.append([o, line, 1])
+        groups = sorted(groups, key=lambda g: -g[2])[:4] or [[PLAIN, None, 1]]
+        self.models = [(o, n / sum(g[2] for g in groups)) for o, _, n in groups]
 
     def drives(self, model, ref, at, a, head):
         """Path and minutes (traffic included) of a model through the points, with map errors."""
@@ -261,15 +272,15 @@ class App:
         return line, m + self.w.traffic(line)
 
     def tries(self, models, ref, time, at, a, head):
-        """(mean minutes lost over the models, path of the one that loses most)"""
+        """(mean minutes lost over the models, path of the one that weighs most in it)"""
         out = []
-        for m in models:
+        for m, weight in models:
             try:
                 line, minutes = self.drives(m, ref, at, a, head)
-                out.append((min(30, max(0, minutes - time)), line))
+                out.append((weight * min(30, max(0, minutes - time)), line))
             except Exception:
-                out.append((30, None))
-        return st.mean(x for x, _ in out), max(out, key=lambda o: o[0])[1]
+                out.append((weight * 30, None))
+        return sum(x for x, _ in out), max(out, key=lambda o: o[0])[1]
 
     def spots(self, ref, line):
         """Stretches worth a point: the three longest where the model leaves the route, and the one next to the jam."""
@@ -313,13 +324,13 @@ class App:
         if self.others:  # equally good for the likely habits: take the one that also holds the unlikely ones
             even = sorted((x for x in seen if seen[x][0] < seen[best][0] + 0.4), key=price)[:6]
             if len(even) > 1:
-                best = min(even, key=lambda x: price(x) + 0.15 * self.tries(self.others, ref, time, x, a, head)[0])
+                best = min(even, key=lambda x: price(x) + 0.15 * self.tries([(o, 1 / len(self.others)) for o in self.others], ref, time, x, a, head)[0])
         return best, seen[best][0]
 
-    def guess(self, fits):
-        """The same app, with the settings that explain best what the car has just shown."""
-        found = sorted(((fits(o), -i) for i, o in enumerate(LIB)), reverse=True)[:3]
-        return App(self.w, [LIB[-i] for _, i in found], self.models[:1])
+    def guess(self, fits, a, head):
+        """Suppose the settings that explain best what the car has just shown; the learned ranking settles ties."""
+        found = sorted(((fits(o), score, -i) for i, (score, o) in enumerate(self.habits)), reverse=True)
+        self.suppose([self.habits[-i][1] for fit, _, i in found[:12] if fit >= found[0][0]], a, head)
 
 
 def ask(w, nav, ref, at, a, head):
@@ -341,12 +352,12 @@ def checked(w, app, nav, at, tries=4):
     while True:
         line = ask(w, nav, w.ref, at, w.a, w.head)
         shown = round(line.length / 1000 * (1 + w.rng.gauss(0, 0.002)))
-        off = abs(shown - w.ref.length / 1000)
+        off = min(abs(shown - w.ref.length / 1000), abs(shown - km(app.models[0][0], at)))
         out.append((off, len(out), line, at))
         if off <= 1 + 0.002 * w.ref.length / 1000 or len(out) == tries:
             break
         used += at
-        app = app.guess(lambda o: -abs(km(o, at) - shown))  # which settings would show this distance?
+        app.guess(lambda o: -round(abs(km(o, at) - shown)), w.a, w.head)  # which settings would show this distance?
         new, _ = app.pick(w.ref, time, w.a, w.head)
         if any(new == o[3] for o in out):
             new, _ = app.pick(w.ref, time, w.a, w.head, used)
@@ -382,20 +393,20 @@ def drive(w, app, nav, path, at):
 
         def fits(o):  # which settings would have driven this way?
             try:
-                return share(drove, app.drives(o, ref, at, a, head)[0]) if drove.length > 1000 else 0
+                return round(share(drove, app.drives(o, ref, at, a, head)[0]), 2) if drove.length > 1000 else 0
             except Exception:
                 return 0
 
-        app = app.guess(fits)
         s += REACT_M
         p, h = w.f.lonlat(path.interpolate(s)), bearing(path, s)
+        app.guess(fits, p, h)
         new = w.best_from(p, h)
         if new is None:
             break
         points, loss = app.pick(*new, p, h)
         left = [w.f.lonlat(T.beside(ref, x)) for x in at if path.project(T.beside(ref, x)) > s]
         try:  # does sending again beat letting the nav go on with the points it has?
-            pts, m = plan([p, *left, w.b], app.models[0], (), h)[0]
+            pts, m = plan([p, *left, w.b], app.models[0][0], (), h)[0]
             stay = m + w.traffic(w.f.line(pts)) - new[1]
         except Exception:
             stay = 99
@@ -409,7 +420,7 @@ def drive(w, app, nav, path, at):
 
 
 def run_leg(job):
-    a, b, scene, seed, nav, models, meta = job
+    a, b, scene, seed, nav, habits, meta = job
     try:
         w = World(a, b, scene, random.Random(seed))
         if w.why:
@@ -422,7 +433,7 @@ def run_leg(job):
                         extra=round((line.length - w.ref.length) / 1000, 1), sends=sends, loose=round(loose, 1), **more)
 
         time = w.clock[-1][1] + w.traffic(w.ref)
-        app, best = App(w, *models), App(w, [lambda pts, head: nav_route(nav, pts, head)] * 2)
+        app, best = App(w, habits), App(w, nav=lambda pts, head: nav_route(nav, pts, head))
         old = T.choose(w.ref, w.f, w.a, w.b, T.STAND[:1], 2)
         at, loss = app.pick(w.ref, time, w.a, w.head)
         sure, _ = best.pick(w.ref, time, w.a, w.head)
@@ -503,8 +514,8 @@ def main():
     tree = STRtree([Point(s[0], s[1]) for s in stations])
     trips = T.pick_trips(100)
     legs = [(u[:2], v[:2]) for t in trips[:8] for u, v in T.split(t, tree, stations)][:LEARN_LEGS]
-    models, share, plain = learn(a.nav, legs)
-    told = f"Learned on {len(legs)} legs: {models[0][0]} reproduces {100 * share:.1f} % of the nav's own roads there, the plain setting {100 * plain:.1f} %."
+    habits = learn(a.nav, legs)
+    told = f"Learned on {len(legs)} legs: {habits[0][1]} reproduces {100 * habits[0][0]:.1f} % of the nav's own roads there, the plain setting {100 * dict((str(o), x) for x, o in habits)[str(PLAIN)]:.1f} %, {sum(x > habits[0][0] - 0.015 for x, _ in habits)} settings are as likely."
     print(told, flush=True)
     trips = T.pick_trips(100, 2028, trips + T.pick_trips(100, 2027, trips)) if a.check else trips[8:]
     i, n = map(int, a.part.split("/"))
@@ -512,7 +523,7 @@ def main():
     for t, trip in enumerate(trips):
         for k, (u, v) in enumerate(T.split(trip, tree, stations)):
             for scene in SCENES:
-                jobs.append((u[:2], v[:2], scene, zlib.crc32(f"{trip}{k}{scene}{a.check}".encode()), a.nav, models, dict(trip=f"{trip[0]} - {trip[1]}", leg=k + 1, start=u[2], end=v[2])))
+                jobs.append((u[:2], v[:2], scene, zlib.crc32(f"{trip}{k}{scene}{a.check}".encode()), a.nav, habits, dict(trip=f"{trip[0]} - {trip[1]}", leg=k + 1, start=u[2], end=v[2])))
     print(f"{len(trips)} trips, {len(jobs)} runs, nav {a.nav}", flush=True)
     rows = []
     with Pool(a.jobs, T.init, (a.data, URL["osrm"])) as pool:
