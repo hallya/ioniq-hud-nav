@@ -47,6 +47,9 @@ def one(job):
                 line = F.ask(w, nav, w.ref, sorted(at), a)
                 m, _ = F.minutes_of(w.lonlats(line))
                 out["ceiling"][k] = [round(m + w.traffic(line) - w.time, 1), len(at)]
+        if out["ceiling"][6][0] >= 2:
+            out["bad"] = dict(ref=[[round(v, 5) for v in p] for p in w.lonlats(w.ref)][::1], nav=[[round(v, 5) for v in p] for p in w.lonlats(line)],
+                              late=round(w.traffic(line), 1), via=[w.f.lonlat(w.ref.interpolate(x)) for x in sorted(at)])
         return out
     except Exception as e:
         return dict(out, error=f"{type(e).__name__}: {str(e)[:160]}")
