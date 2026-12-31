@@ -39,11 +39,12 @@ from shapely.ops import substring
 URL = {"osrm": "http://127.0.0.1:5000", "osrm2": "http://127.0.0.1:5001", "gh": "http://127.0.0.1:8989"}
 LIB = [dict(use_distance=d, use_highways=h, use_tolls=t, top_speed=v)
        for d, h, t, v in itertools.product((0, 0.05, 0.15, 0.3, 0.6), (0.2, 0.5, 1.0), (0.1, 0.5, 1.0), (100, 140))]
+PLAIN = dict(use_distance=0, use_highways=0.5, use_tolls=0.5, top_speed=140)
 SCENES = ("clear", "jam", "slow")
 METHODS = ("none", "two", "learn", "check", "loop", "known")
 JAM_MIN, SLOW_GAIN, GOOD_MIN = 30, 10, 2
 OFF_M, SEEN_M, REACT_M = 80, 400, 600  # off the route by 80 m for 400 m, then 600 m to compute, send and accept
-MAX_POINTS, MAX_SENDS, LEARN_LEGS, MODELS = 6, 12, 10, 3
+MAX_POINTS, MAX_SENDS, LEARN_LEGS = 6, 12, 10
 
 
 def http(url):
@@ -215,18 +216,30 @@ class World:
         return min(opts, key=lambda o: o[0])[::-1] if opts else None
 
 
+def share(own, line):
+    return 1 - sum(e - s for s, e in T.gaps(own, line)) / own.length
+
+
 def learn(nav, legs):
-    """Planner settings that best reproduce the nav's own routes on a few legs already driven."""
-    score = [0] * len(LIB)
+    """Planner settings that best reproduce the nav's own routes on a few legs already driven.
+
+    Returns [(setting, weight)]: up to 3 that imitate it best, then 3 that drive other roads, as an insurance.
+    """
+    score, lines = [0] * len(LIB), [[] for _ in LIB]
     for a, b in legs:
         w = World(a, b, "clear", random.Random(0))
         own = w.f.line(nav_route(nav, [w.a, w.b], w.head))
         for i, o in enumerate(LIB):
             line = w.f.line(plan([w.a, w.b], o, (), w.head)[0][0])
-            score[i] += 1 - sum(e - s for s, e in T.gaps(own, line)) / own.length
-    plain = dict(use_distance=0, use_highways=0.5, use_tolls=0.5, top_speed=140)
-    order = sorted(range(len(LIB)), key=lambda i: (-score[i], LIB[i] != plain))
-    return [LIB[i] for i in order[:MODELS]], score[order[0]] / len(legs), score[LIB.index(plain)] / len(legs)
+            lines[i].append(line)
+            score[i] += share(own, line) / len(legs)
+    order = sorted(range(len(LIB)), key=lambda i: (-score[i], LIB[i] != PLAIN))
+    close = [i for i in order if score[i] > score[order[0]] - 0.015][:3]
+    other = []
+    for i in order:
+        if len(other) < 3 and i not in close and all(st.mean(map(share, lines[k], lines[i])) < 0.98 for k in close + other):
+            other.append(i)
+    return [(LIB[i], 1.0) for i in close] + [(LIB[i], 0.3) for i in other], score[order[0]], score[LIB.index(PLAIN)]
 
 
 class App:
@@ -246,35 +259,61 @@ class App:
         return line, m + self.w.traffic(line)
 
     def tries(self, ref, time, at, a, head):
-        """(mean minutes lost over the models, path of the worst one)"""
+        """(mean minutes lost over the models, path of the one that loses most)"""
         out = []
-        for m in self.models:
+        for m, weight in self.models:
             try:
                 line, minutes = self.drives(m, ref, at, a, head)
-                out.append((min(30, max(0, minutes - time)), line))
+                out.append((min(30, max(0, minutes - time)), weight, line))
             except Exception:
-                out.append((30, None))
-        return st.mean(x for x, _ in out), max(out, key=lambda o: o[0])[1]
+                out.append((30, weight, None))
+        return sum(x * k for x, k, _ in out) / sum(k for _, k, _ in out), max(out, key=lambda o: o[0] * o[1])[2]
+
+    def spots(self, ref, line):
+        """Stretches worth a point: the three longest where the model leaves the route, and the one next to the jam."""
+        g = T.gaps(ref, line)
+        near = min(g, key=lambda x: self.w.slow.distance(ref.interpolate((x[0] + x[1]) / 2)), default=None) if self.w.slow is not None else None
+        return g[:3] + ([near] if near and near not in g[:3] else [])
 
     def pick(self, ref, time, a, head, used=(), limit=MAX_POINTS):
-        """Add, move or drop points while it saves time on the models. Returns positions along ref and the expected loss."""
-        at, (loss, line) = (), self.tries(ref, time, (), a, head)
-        while loss > 0.7 and len(at) < limit and line is not None:
-            best = None
-            for s, e in T.gaps(ref, line)[:3]:
-                for part in (0.5, 0.25, 0.75, 0.1, 0.9) if e - s > 8000 else (0.5, 0.3, 0.7):
-                    x = s + (e - s) * part
-                    x = T.clear_spot(ref, self.w.f, max(300, x - 1500, s), min(ref.length - 300, x + 1500, e))
-                    if any(abs(x - u) < 2500 for u in used):
-                        continue
-                    for new in {tuple(sorted((*at, x))), tuple(sorted((*(z for z in at if not s - 1000 < z < e + 1000), x)))}:
-                        l, p = self.tries(ref, time, new, a, head)
-                        if best is None or l + 0.3 * len(new) < best[0] + 0.3 * len(best[2]):
-                            best = (l, p, new)
-            if best is None or best[0] > loss - 0.4:
+        """Search for the points that lose the least time on the models. Returns positions along ref and the expected loss."""
+        seen, price = {}, lambda at: seen[at][0] + 0.3 * len(at) + 0.01 * seen[at][2]
+
+        def look(at):
+            if at not in seen:
+                loss, line = self.tries(ref, time, at, a, head)
+                seen[at] = loss, line, sum(e - s for s, e in T.gaps(ref, line)) / 1000 if line is not None else 99  # at equal time, stay on the route
+            return seen[at]
+
+        look(())
+        beam = [()]
+        for _ in range(limit):
+            if min(seen[x][0] for x in seen) < 0.7:
                 break
-            loss, line, at = best
-        return at, loss
+            new = set()
+            for at in beam:
+                line = seen[at][1]
+                if line is None or len(at) >= limit:
+                    continue
+                for s, e in self.spots(ref, line):
+                    for part in (0.5, 0.25, 0.75, 0.1, 0.9) if e - s > 8000 else (0.5, 0.3, 0.7):
+                        x = s + (e - s) * part
+                        x = T.clear_spot(ref, self.w.f, max(300, x - 1500, s), min(ref.length - 300, x + 1500, e))
+                        if not any(abs(x - u) < 2500 for u in used):
+                            new |= {tuple(sorted((*at, x))), tuple(sorted((*(z for z in at if not s - 1000 < z < e + 1000), x)))}
+            new = {n for n in new if n not in seen and all(q - p > 1000 for p, q in zip(n, n[1:]))}
+            for n in new:
+                look(n)
+            before, beam = beam, sorted(new, key=price)[:3]
+            if not beam or (len(before[0]) > 0 and price(beam[0]) > min(map(price, before)) - 0.2 and price(beam[0]) > min(map(price, seen))):
+                break
+        best = min(seen, key=price)
+        return best, seen[best][0]
+
+    def guess(self, fits):
+        """The same app, with the settings that explain best what the car has just shown."""
+        found = sorted(((fits(o), -i) for i, o in enumerate(LIB)), reverse=True)[:3]
+        return App(self.w, [(LIB[-i], 1.0) for _, i in found] + [(m, 0.3) for m, _ in self.models[:2]])
 
 
 def ask(w, nav, ref, at, a, head):
@@ -283,23 +322,28 @@ def ask(w, nav, ref, at, a, head):
     return w.f.line(nav_route(nav, [a, *via, w.b], head))
 
 
-def checked(w, app, nav, at, tries=3):
+def checked(w, app, nav, at, tries=4):
     """Send, compare the distance shown by the car with the expected one, send other points if it is off."""
     out, used, time = [], [], w.clock[-1][1] + w.traffic(w.ref)
+
+    def km(model, points):
+        try:
+            return app.drives(model, w.ref, points[:2], w.a, w.head)[0].length / 1000
+        except Exception:
+            return 1e6
+
     while True:
         line = ask(w, nav, w.ref, at[:2], w.a, w.head)
         shown = round(line.length / 1000 * (1 + w.rng.gauss(0, 0.002)))
-        try:
-            want = [app.drives(m, w.ref, at[:2], w.a, w.head)[0].length / 1000 for m in app.models[:1]] + ([w.ref.length / 1000] if len(at) <= 2 else [])
-        except Exception:
-            want = [w.ref.length / 1000]
+        want = [w.ref.length / 1000] if len(at) <= 2 else [km(app.models[0][0], at)]
         off = min(abs(shown - x) for x in want)
         out.append((off, len(out), line, at))
-        if off <= 1 + 0.003 * w.ref.length / 1000 or len(out) == tries:
+        if off <= 1 + 0.002 * w.ref.length / 1000 or len(out) == tries:
             break
         used += at
-        at, _ = app.pick(w.ref, time, w.a, w.head, used)
-        if not at or any(at == o[3] for o in out):
+        smart = app.guess(lambda o: -abs(km(o, at) - shown))  # which settings would show this distance?
+        at, _ = smart.pick(w.ref, time, w.a, w.head, used if len(out) > 1 else ())
+        if any(at == o[3] for o in out):
             break
     _, _, line, at = min(out, key=lambda o: o[:2])
     return line, at, len(out)
@@ -334,9 +378,16 @@ def drive(w, app, nav, path, at):
             if new is None:
                 break
             left = [w.f.lonlat(T.beside(ref, x)) for x in at[:2] if path.project(T.beside(ref, x)) > s]
+            if not callable(app.models[0][0]):  # which settings would have left the route here?
+                def fits(o, ref=ref, at=at, a=a, head=head, drove=substring(path, 0, s)):
+                    try:
+                        return share(drove, app.drives(o, ref, at[:2], a, head)[0]) if drove.length > 1000 else 0
+                    except Exception:
+                        return 0
+                app = app.guess(fits)
             plan2, loss = app.pick(*new, p, h, limit=4)
             try:  # does sending again beat letting the nav go on with the points it has?
-                pts, m = plan([p, *left, w.b], app.models[0], (), h)[0] if not callable(app.models[0]) else (None, 99)
+                pts, m = plan([p, *left, w.b], app.models[0][0], (), h)[0]
                 stay = m + w.traffic(w.f.line(pts)) - new[1]
             except Exception:
                 stay = 99
@@ -375,7 +426,7 @@ def run_leg(job):
                         extra=round((line.length - w.ref.length) / 1000, 1), sends=sends, loose=round(loose, 1), **more)
 
         time = w.clock[-1][1] + w.traffic(w.ref)
-        app, best = App(w, models), App(w, [lambda pts, head: nav_route(nav, pts, head)] * 2)
+        app, best = App(w, models), App(w, [(lambda pts, head: nav_route(nav, pts, head), 1)] * 2)
         old = T.choose(w.ref, w.f, w.a, w.b, T.STAND[:1], 2)
         at, loss = app.pick(w.ref, time, w.a, w.head)
         sure, _ = best.pick(w.ref, time, w.a, w.head, limit=2)
@@ -440,7 +491,7 @@ def main():
     trips = T.pick_trips(100)
     legs = [(u[:2], v[:2]) for t in trips[:8] for u, v in T.split(t, tree, stations)][:LEARN_LEGS]
     models, share, plain = learn(a.nav, legs)
-    told = f"Learned on {len(legs)} legs: {models[0]} reproduces {100 * share:.1f} % of the nav's own roads there, the plain setting {100 * plain:.1f} %."
+    told = f"Learned on {len(legs)} legs: {models[0][0]} reproduces {100 * share:.1f} % of the nav's own roads there, the plain setting {100 * plain:.1f} %."
     print(told, flush=True)
     trips = T.pick_trips(100, 2028, trips + T.pick_trips(100, 2027, trips)) if a.check else trips[8:]
     jobs = []
