@@ -1,4 +1,4 @@
-# 100 real trips on the full map of France: does the car's nav follow the chosen route?
+# Real trips on the full map of France: does the car's nav follow the chosen route?
 # Heavy (map download and build), so it only runs on sim/ branches. Results are committed there.
 name: Route simulation
 
@@ -9,13 +9,15 @@ on:
 permissions:
   contents: write
 
+env:
+  DATA: /home/runner/sim-data
+  NAVS: /home/runner/sim-navs
+
 jobs:
-  france:
-    name: 100 trips in France
+  map:
+    name: Planner and first nav
     runs-on: ubuntu-latest
-    timeout-minutes: 300
-    env:
-      DATA: /home/runner/sim-data
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -27,6 +29,7 @@ jobs:
         with:
           path: /home/runner/sim-data
           key: france-roads-v2
+          lookup-only: true
       - name: Download and build the map
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
@@ -63,24 +66,118 @@ jobs:
         with:
           path: /home/runner/sim-data
           key: france-roads-v2
-      - name: Simulate
+  navs:
+    name: Two more navs
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q pyvalhalla==3.9.3 osrm-bindings==26.10.0 osmium==4.4.0 shapely==2.*
+      - id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/sim-navs
+          key: france-navs-v1
+          lookup-only: true
+      - name: Build OSRM with other habits, and GraphHopper
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo apt-get update -q && sudo apt-get install -yq osmium-tool
+          mkdir -p "$NAVS/osrm2" && cd "$NAVS"
+          curl -fsSL --retry 3 -o france.osm.pbf https://download.geofabrik.de/europe/france-latest.osm.pbf
+          roads=motorway,motorway_link,trunk,trunk_link,primary,primary_link,secondary,secondary_link,tertiary,tertiary_link
+          osmium tags-filter france.osm.pbf "w/highway=$roads" r/type=restriction -o osrm2/map.osm.pbf
+          rm france.osm.pbf
+          python "$GITHUB_WORKSPACE/scripts/sim/other_habits.py"
+          python -m osrm extract -p "$(python -c 'import osrm, os; print(os.path.dirname(osrm.__file__))')/share/profiles/car2.lua" osrm2/map.osm.pbf | tail -2
+          python -m osrm partition osrm2/map.osrm | tail -1
+          python -m osrm customize osrm2/map.osrm | tail -1
+          curl -fsSL --retry 3 -o gh.jar https://repo1.maven.org/maven2/com/graphhopper/graphhopper-web/10.2/graphhopper-web-10.2.jar
+          cp "$GITHUB_WORKSPACE/scripts/sim/graphhopper.yml" gh.yml
+          java -Xmx11g -jar gh.jar import gh.yml > gh-import.log 2>&1 || { tail -20 gh-import.log; exit 1; }
+          tail -3 gh-import.log
+          rm osrm2/map.osm.pbf && du -sh .
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /home/runner/sim-navs
+          key: france-navs-v1
+  run:
+    name: ${{ matrix.set }}, nav ${{ matrix.nav }}
+    needs: [map, navs]
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        nav: [osrm, osrm2, gh]
+        set: [tuning]
+    env:
+      TRIPS: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q pyvalhalla==3.9.3 osrm-bindings==26.10.0 osmium==4.4.0 shapely==2.*
+      - uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/sim-data
+          key: france-roads-v2
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/sim-navs
+          key: france-navs-v1
+          fail-on-cache-miss: true
+      - name: Start the engines
         run: |
           set -euo pipefail
           python - "$DATA/valhalla.json" <<'PY'
           import json, sys
           c = json.load(open(sys.argv[1]))
           c["service_limits"].update({k: 100000 for k in c["service_limits"] if k.startswith("max_exclude_polygons")})
+          c["service_limits"]["trace"].update(max_distance=2000000, max_shape=100000)
           json.dump(c, open(sys.argv[1], "w"))
           PY
           python -m osrm routed --algorithm mld --max-viaroute-size 50 -p 5000 "$DATA/osrm/map.osrm" > /tmp/osrm.log 2>&1 &
-          for i in $(seq 60); do curl -sf "http://127.0.0.1:5000/route/v1/driving/2.35,48.85;4.83,45.76?overview=false" > /dev/null && break; sleep 2; done
-          python scripts/sim/sim_trips.py "$DATA" scripts/sim/results/tuning
-          python scripts/sim/sim_trips.py "$DATA" scripts/sim/results/check --check
-          cat scripts/sim/results/*/summary.md >> "$GITHUB_STEP_SUMMARY"
-      - name: Keep the results on this branch
-        run: |
+          python -m osrm routed --algorithm mld --max-viaroute-size 50 -p 5001 "$NAVS/osrm2/map.osrm" > /tmp/osrm2.log 2>&1 &
+          (cd "$NAVS" && java -Xmx5g -jar gh.jar server gh.yml > /tmp/gh.log 2>&1 &)
+          for u in "5000/route/v1/driving/2.35,48.85;4.83,45.76?overview=false" "5001/route/v1/driving/2.35,48.85;4.83,45.76?overview=false" \
+                   "8989/route?point=48.85,2.35&point=45.76,4.83&profile=car&instructions=false&heading=180&pass_through=true&ch.disable=true"; do
+            for i in $(seq 90); do curl -sfg "http://127.0.0.1:$u" > /tmp/ok.json && break; sleep 2; done
+            curl -sSg "http://127.0.0.1:$u" | head -c 160; echo
+          done
+          curl -sfg "http://127.0.0.1:8989/health" > /dev/null || { tail -20 /tmp/gh.log; exit 1; }
+          free -g | head -2
+      - name: Simulate
+        run: python scripts/sim/sim_follow.py "$DATA" "results/${{ matrix.set }}" --nav ${{ matrix.nav }} --trips $TRIPS ${{ matrix.set == 'check' && '--check' || '' }}
+      - if: always()
+        run: cat results/*/*.md >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.set }}-${{ matrix.nav }}
+          path: results
+  keep:
+    name: Keep the results on this branch
+    needs: run
+    if: always() && needs.run.result != 'skipped'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: scripts/sim/results/follow
+          merge-multiple: true
+      - run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add scripts/sim/results
+          git add -f scripts/sim/results/follow
           git commit -qm "sim: results of run $GITHUB_RUN_NUMBER" || exit 0
           git push -q
