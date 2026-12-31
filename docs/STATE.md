@@ -1,8 +1,19 @@
 # State
 
-Updated: 2026-11-04 (late morning)
+Updated: 2026-12-31
 
-**Step:** 2, EV brain (starts in a new conversation, 2026-11-04). Step 1 is parked: everything works against Hyundai's real servers except the send, which waits for the car's repair (see "Step 1, when the car is back").
+**Goal (user, 2026-12-31):** a better ABRP for this one car, by linking what exists instead of rebuilding navigation: pick the best route with live traffic, keep the car's nav on it so the HUD guides, precondition the battery on the way to a fast charger.
+
+**Step:** 2, EV brain. Step 1 is parked: everything works against Hyundai's real servers except the send, which waits for the car.
+
+**Roadmap** (decided 2026-12-31; reasons in DECISIONS)
+1. Proof of life: send a destination from the app (parked, needs the car).
+2. EV brain: chargers, consumption, charging curve, planner on a neutral route type. No car, no key needed.
+3. Routes with traffic: Google Routes, 2-3 alternatives compared by arrival time (traffic, weather, the user's speed, charging) and arrival SoC, on a map.
+4. Route follow: at most two points from the chosen route, then the charger as final destination, sent to the car's nav; resend only when needed.
+5. First real trip, then calibration on the user's own GPS, SoC and arrival times.
+6. On the road: re-check traffic, next leg, notification.
+Options, later: live charger occupancy; Google Maps itself in the HUD (needs an unlocked head unit).
 
 **Done**
 - Step 0: destination sent from myHyundai reaches the car's nav and the HUD guides. The car asks for confirmation on its screen. Not yet checked: battery preconditioning on a sent DC charger, multiple waypoints.
@@ -28,27 +39,40 @@ Updated: 2026-11-04 (late morning)
 - Not ported (see DECISIONS): unsigned legacy CCI fallback, pre-login cookie and session-language calls, token refresh (`/auth/v2/token-refresh`).
 - Fragile: upstream changes often (WAF blocks, consent prompts, fingerprint gate). Plan a weekly scheduled check of upstream's EU files.
 
-**Direct access to the car** (explored 2026-11-04; sources in the plan doc, section "Accès direct à la voiture")
-- No known way to send a destination without Hyundai's servers, short of modifying the head unit. Bluelink stays the send path.
-- CarPlay turn-by-turn in the HUD: iOS 26 lets navigation apps (Google Maps since iOS 26) send maneuver metadata to the cluster/HUD of cars that support it (WWDC25 "Turbocharge your app for CarPlay"). Reported on ccNC Hyundai/Kia (EV9), not on 2022-2024 EV6: the user's Gen5W is probably excluded. User test pending (Apple Maps, then Google Maps, HUD arrows or not). If it works, the project's premise changes: discuss before building more.
-- OBD-II BLE dongle (e.g. OBDLink CX, used on EV6 with ABRP; iPhone needs BLE): live SoC and battery temperatures, car on, no server, read-only. Option for the user to decide; it would replace Hyundai's cached charge in the planner.
-- Rejected: rooting the Gen5W head unit (brick risk, undone by updates, no known HUD access); writing to the CAN bus (unsafe while driving).
-- ioniqforum.com sends automated readers to a TollBit paywall: do not try to read it; ask the user to open threads there.
+**Route follow** (feasibility, 2026-12-31; `scripts/sim/README.md`)
+- Nothing exposes the route the car's nav computed: Hyundai's EU API (upstream `f98e9df`) can only send. So the app cannot compare the two routes; it guesses where the nav could leave ours, with stand-in planners, and puts a point there.
+- Simulated: with at most two points sent once, the nav drives the chosen route on 95-96 % of charging legs (50-82 % with the charger alone); 88-90 % on dense town trips. Sliding points add a few percent.
+- The car's manual allows two waypoints. The charger must stay the final destination, or the car does not precondition.
+- Each send needed a tap on the car's screen in step 0, and Hyundai's servers limit requests per hour and per day: send at the start of a leg, then only if the best route changes or a real divergence remains after the two points.
 
-**Next** (step 2, EV brain; plan doc "Étape 2": exit = reference trips coherent, plan under 50 ms; the user has nothing to do)
+**Preconditioning**
+- Conditions known for this platform: option on, DC charger as nav destination, battery below about 20 C, SoC about 24 % or more (stops at 20 %), enough travel time, charger in range. The route does not matter, so a recalculation should not stop it.
+- Remote start through Hyundai's servers exists upstream (`battery-conditioning`) but the official app shows no such button for this car (user, 2026-12-31): treat as unavailable. The profile field `batteryPreconditioningOption` (2 = supported) can confirm it.
+- Runtime flag `BatteryConditioning` in the CCS2 status: use it to confirm heating in tests.
+
+**Direct access to the car** (updated 2026-12-31)
+- Bluelink stays the send path. Hyundai's stock CarPlay service has no route guidance on this head unit, per the projects below: expect Google Maps not to show in the HUD.
+- The head unit is Linux Gen5W (`S5W_L`). SINON unlocks it (IONIQ 6 2023 Europe reported working on software 260128 and 260820) and addioCable then shows Google and Apple Maps in the HUD. Not chosen now: warranty, brick risk, one month old, changes daily. Note the car's software version before any update.
+- An add-on kit on the multimedia CAN (tylerharvey/Ioniq5_CAN) can start preconditioning. Not chosen: writes on the car's network.
+- OBD-II BLE dongle: live SoC and battery temperatures, read-only. Still open for the user.
+- ioniqforum.com sends automated readers to a TollBit paywall: do not try to read it.
+
+**Next** (step 2, no car needed)
 1. Charge age first, test-first: find the status timestamp upstream reads for CCS2 and legacy status, add it to the fixtures, return it with the SoC, show the age on the Diagnostic line and in every plan.
-2. Charger database: a build script run weekly in GitHub Actions, IRVE (France) + OpenStreetMap `amenity=charging_station` (rest of Europe), written to a compact file bundled in the app. A small sanitized sample of each source goes in `fixtures/` before its parser (rule 2). Measure coverage against Open Charge Map on a few corridors before deciding on OCM (DECISIONS).
-3. IONIQ 6 consumption model (77.4 kWh RWD, 18" wheels): speed, elevation, temperature, climate; cite the reference values used.
-4. DC charging curve for the 77.4 kWh pack (power by SoC, cold-battery effect).
-5. Planner: route (openrouteservice at run time, fixtures in tests) + SoC and its age + chargers → stops and arrival SoC; benchmark in CI, under 50 ms on the phone.
-6. Reference trips (e.g. Paris → Lyon at 80 % in winter) as tests; the user may compare one plan with ABRP.
+2. Neutral `Route` type (geometry, sections with length, duration, speed, provider name) that the planner reads; no provider type leaks past its module.
+3. Charger database: a build script run weekly in GitHub Actions, IRVE (France) + OpenStreetMap `amenity=charging_station` (rest of Europe), written to a compact file bundled in the app. A small sanitized sample of each source goes in `fixtures/` before its parser (rule 2). Measure coverage against Open Charge Map before deciding on OCM.
+4. IONIQ 6 consumption model (77.4 kWh RWD, 18" wheels): speed, elevation, temperature, climate; cite the reference values used.
+5. DC charging curve for the 77.4 kWh pack (power by SoC, cold-battery effect).
+6. Planner on synthetic routes: SoC and its age + chargers -> stops and arrival SoC; under 50 ms on the phone, benchmark in CI.
+7. Point chooser in the core (port of `scripts/sim`), once routes exist.
 
 **Step 1, when the car is back** (user)
-1. CarPlay HUD test (see "Direct access").
+1. Preconditioning: battery cold, SoC above 25 %, option on, fast charger 30 min away or more, sent from myHyundai. If nothing starts, pick the same charger in the car's nav: if that heats, the send is the problem.
 2. "Send test destination", confirm on the car's screen, send the line. Only the PIN control token and the route call are unproven. On `ko`: `send ko:pin` = PIN refused, `send ko:4002` = device id, other codes in `spa.rs`; reproduce in the mock or a core test first, fix, CI green (rule 7), then a new phone build.
-3. Once all `ok`: record sanitized real exchanges as fixtures next to the synthetic ones.
-4. Already proven on 2026-11-04 09:32: "Check connection only" gave `auth ok · veh ok · soc 83 · send -` (registration, IDP login, fingerprint gate, CCS token, vehicle list, CCS2 charge from Hyundai's cache).
+3. Route follow: do two points and a charger arrive together; does a second send during guidance need a tap; does preconditioning still start with two points before the charger. Parked or with a passenger.
+4. Once all `ok`: record sanitized real exchanges as fixtures next to the synthetic ones.
+5. Already proven on 2026-11-04 09:32: "Check connection only" gave `auth ok · veh ok · soc 83 · send -` (registration, IDP login, fingerprint gate, CCS token, vehicle list, CCS2 charge from Hyundai's cache).
 
 **Exit criterion (step 2):** reference trips coherent, plan computed in under 50 ms.
 
-**Blockers:** car out of service since 2026-11-04 (step 1's last check waits for it). openrouteservice sign-up page returned 404 on 2026-11-03; the user needs a free key before the planner runs on the phone, not for core tests.
+**Blockers:** none for step 2. Step 1 and the car tests wait for the car. Step 3 on the phone needs the user's Google Cloud project (billing card, key restricted to the app, daily quota below the free 5,000 traffic requests a month); core tests do not.
