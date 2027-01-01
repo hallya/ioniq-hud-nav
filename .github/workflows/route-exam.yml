@@ -17,14 +17,6 @@ env:
   W: /home/runner/west
 
 jobs:
-  tidy:
-    name: Stop the first run, which downloads whole countries twice
-    runs-on: ubuntu-latest
-    concurrency:
-      group: refs/heads/exam/west
-      cancel-in-progress: true
-    steps:
-      - run: echo done
   country:
     name: Roads of ${{ matrix.c }}
     runs-on: ubuntu-latest
@@ -260,7 +252,7 @@ jobs:
   keep:
     name: Grade and keep the results on this branch
     needs: run
-    if: always() && needs.run.result != 'skipped'
+    if: ${{ !cancelled() && (needs.run.result == 'success' || needs.run.result == 'failure') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -269,6 +261,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
+          pattern: results-*  # never the map files of the country jobs
           path: scripts/sim/results/exam
           merge-multiple: true
       - run: |
@@ -277,6 +270,8 @@ jobs:
           cat scripts/sim/results/exam/*.md scripts/sim/results/exam/*/*.md >> "$GITHUB_STEP_SUMMARY" || true
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          find scripts/sim/results/exam -type f ! -name '*.md' ! -name '*.json' -delete
           git add -f scripts/sim/results/exam
+          test "$(du -sm scripts/sim/results/exam | cut -f1)" -lt 60 || { echo "::error::results too big, not committed"; exit 1; }
           git commit -qm "sim: results of exam run $GITHUB_RUN_NUMBER" || exit 0
           git push -q
