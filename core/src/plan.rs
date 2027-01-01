@@ -80,10 +80,13 @@ const MAX_OFF_M: f64 = 3000.0;
 const DETOUR_FACTOR: f64 = 1.3;
 const DETOUR_KMH: f64 = 40.0;
 /// The car heats its battery on the way to a fast charger when it leaves with
-/// at least this charge, and needs about this long. Assumed until the car test.
+/// at least this charge (Kia's figure for the same platform), and needs about
+/// this long. Hyundai publishes no time; the press reports about 20 min, and a
+/// remote start stops after 30. The longer one is kept until the car test.
 const WARMING_SOC: f64 = 24.0;
 const WARMING_S: f64 = 1800.0;
-/// Energy it takes near freezing; proportionally less up to 20 C. Assumed.
+/// Energy it takes near freezing (assumed); proportionally less up to 20 C,
+/// above which Hyundai's bulletin 23-01-017H says the battery is not heated.
 const WARMING_WH: f64 = 2500.0;
 
 pub fn plan(

@@ -79,6 +79,11 @@ Options, later: live charger occupancy; Google Maps itself in the HUD (needs an 
 4. Once all `ok`: record sanitized real exchanges as fixtures next to the synthetic ones.
 5. Already proven on 2026-11-04 09:32: "Check connection only" gave `auth ok · veh ok · soc 83 · send -` (registration, IDP login, fingerprint gate, CCS token, vehicle list, CCS2 charge from Hyundai's cache).
 
+**The user's own history** (found 2027-01-01, nothing built yet)
+- Hyundai's servers, with the login the app already has: `POST /api/v1/spa/vehicles/{id}/tripinfo` (per month or day: start time, minutes driven and idle, km, average and top speed of each trip) and `POST .../drvhistory` (30 days, per day: Wh in total, for the motor, climate, electronics and battery care, Wh recovered, km). Upstream `update_day_trip_info` and `_get_driving_info`, reading only. No charging session there.
+- EU Data Act: the owner can ask hcm.dataprotection@hyundai-europe.com for battery, location, speed and powertrain data, in JSON, kept 90 days; every minute if the car speaks CCS 2.0, at the end of each drive otherwise. Charging sessions can be read from it.
+- Use: `Car::factor`, charging times, warming time, and the legs that teach the nav's habits. This is personal data: it stays on the phone or the user's Mac, never in this public repo.
+
 **Exit criterion (step 2):** reference trips coherent, plan computed in under 50 ms (both met on synthetic routes), on real chargers (not yet).
 
 **Blockers:** none for step 2. Step 1 and the car tests wait for the car. Step 3 on the phone needs the user's Google Cloud project (billing card, key restricted to the app, daily quota below the free 5,000 traffic requests a month); core tests do not.
