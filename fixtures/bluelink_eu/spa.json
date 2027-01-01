@@ -272,14 +272,17 @@
           "status": 200,
           "headers": [],
           "url": "",
-          "body": "{\"retCode\":\"S\",\"resCode\":\"0000\",\"resMsg\":{\"state\":{\"Vehicle\":{\"Green\":{\"BatteryManagement\":{\"BatteryRemain\":{\"Value\":220356,\"Ratio\":80}}}}}},\"msgId\":\"msg-0001\"}"
+          "body": "{\"retCode\":\"S\",\"resCode\":\"0000\",\"resMsg\":{\"state\":{\"Vehicle\":{\"Date\":\"20261103205440.123\",\"Green\":{\"BatteryManagement\":{\"BatteryRemain\":{\"Value\":220356,\"Ratio\":80}}}}}},\"msgId\":\"msg-0001\"}"
         },
         "expect": {
-          "ok": 80
+          "ok": {
+            "soc": 80,
+            "read_at_s": 1793739280
+          }
         }
       },
       {
-        "name": "ccs2 fractional soc",
+        "name": "ccs2 fractional soc, no date",
         "ccs2": 1,
         "response": {
           "status": 200,
@@ -288,20 +291,138 @@
           "body": "{\"retCode\":\"S\",\"resCode\":\"0000\",\"resMsg\":{\"state\":{\"Vehicle\":{\"Green\":{\"BatteryManagement\":{\"BatteryRemain\":{\"Ratio\":79.6}}}}}},\"msgId\":\"msg-0001\"}"
         },
         "expect": {
-          "ok": 79
+          "ok": {
+            "soc": 79,
+            "read_at_s": null
+          }
         }
       },
       {
-        "name": "legacy soc",
+        "name": "ccs2 iso date",
+        "ccs2": 1,
+        "response": {
+          "status": 200,
+          "headers": [],
+          "url": "",
+          "body": "{\"retCode\":\"S\",\"resCode\":\"0000\",\"resMsg\":{\"state\":{\"Vehicle\":{\"Date\":\"2026-12-31T23:59:58Z\",\"Green\":{\"BatteryManagement\":{\"BatteryRemain\":{\"Ratio\":50}}}}}},\"msgId\":\"msg-0001\"}"
+        },
+        "expect": {
+          "ok": {
+            "soc": 50,
+            "read_at_s": 1798761598
+          }
+        }
+      },
+      {
+        "name": "unreadable date keeps the soc",
+        "ccs2": 1,
+        "response": {
+          "status": 200,
+          "headers": [],
+          "url": "",
+          "body": "{\"retCode\":\"S\",\"resCode\":\"0000\",\"resMsg\":{\"state\":{\"Vehicle\":{\"Date\":\"20261341990000\",\"Green\":{\"BatteryManagement\":{\"BatteryRemain\":{\"Ratio\":50}}}}}},\"msgId\":\"msg-0001\"}"
+        },
+        "expect": {
+          "ok": {
+            "soc": 50,
+            "read_at_s": null
+          }
+        }
+      },
+      {
+        "name": "legacy soc, winter time",
         "ccs2": 0,
         "response": {
           "status": 200,
           "headers": [],
           "url": "",
-          "body": "{\"retCode\":\"S\",\"resCode\":\"0000\",\"resMsg\":{\"vehicleStatusInfo\":{\"vehicleStatus\":{\"evStatus\":{\"batteryStatus\":64}}}},\"msgId\":\"msg-0001\"}"
+          "body": "{\"retCode\":\"S\",\"resCode\":\"0000\",\"resMsg\":{\"vehicleStatusInfo\":{\"vehicleStatus\":{\"time\":\"20270115081500\",\"evStatus\":{\"batteryStatus\":64}}}},\"msgId\":\"msg-0001\"}"
         },
         "expect": {
-          "ok": 64
+          "ok": {
+            "soc": 64,
+            "read_at_s": 1799997300
+          }
+        }
+      },
+      {
+        "name": "legacy soc, summer time",
+        "ccs2": 0,
+        "response": {
+          "status": 200,
+          "headers": [],
+          "url": "",
+          "body": "{\"retCode\":\"S\",\"resCode\":\"0000\",\"resMsg\":{\"vehicleStatusInfo\":{\"vehicleStatus\":{\"time\":\"20260715081500\",\"evStatus\":{\"batteryStatus\":64}}}},\"msgId\":\"msg-0001\"}"
+        },
+        "expect": {
+          "ok": {
+            "soc": 64,
+            "read_at_s": 1784096100
+          }
+        }
+      },
+      {
+        "name": "legacy soc, first minute of summer time",
+        "ccs2": 0,
+        "response": {
+          "status": 200,
+          "headers": [],
+          "url": "",
+          "body": "{\"retCode\":\"S\",\"resCode\":\"0000\",\"resMsg\":{\"vehicleStatusInfo\":{\"vehicleStatus\":{\"time\":\"20270328030000\",\"evStatus\":{\"batteryStatus\":64}}}},\"msgId\":\"msg-0001\"}"
+        },
+        "expect": {
+          "ok": {
+            "soc": 64,
+            "read_at_s": 1806195600
+          }
+        }
+      },
+      {
+        "name": "legacy soc, last minute before winter time",
+        "ccs2": 0,
+        "response": {
+          "status": 200,
+          "headers": [],
+          "url": "",
+          "body": "{\"retCode\":\"S\",\"resCode\":\"0000\",\"resMsg\":{\"vehicleStatusInfo\":{\"vehicleStatus\":{\"time\":\"20261025015900\",\"evStatus\":{\"batteryStatus\":64}}}},\"msgId\":\"msg-0001\"}"
+        },
+        "expect": {
+          "ok": {
+            "soc": 64,
+            "read_at_s": 1792886340
+          }
+        }
+      },
+      {
+        "name": "legacy soc, after the change to winter time",
+        "ccs2": 0,
+        "response": {
+          "status": 200,
+          "headers": [],
+          "url": "",
+          "body": "{\"retCode\":\"S\",\"resCode\":\"0000\",\"resMsg\":{\"vehicleStatusInfo\":{\"vehicleStatus\":{\"time\":\"20261025030000\",\"evStatus\":{\"batteryStatus\":64}}}},\"msgId\":\"msg-0001\"}"
+        },
+        "expect": {
+          "ok": {
+            "soc": 64,
+            "read_at_s": 1792893600
+          }
+        }
+      },
+      {
+        "name": "legacy soc, gmt text",
+        "ccs2": 0,
+        "response": {
+          "status": 200,
+          "headers": [],
+          "url": "",
+          "body": "{\"retCode\":\"S\",\"resCode\":\"0000\",\"resMsg\":{\"vehicleStatusInfo\":{\"vehicleStatus\":{\"time\":\"Tue, 24 Jun 2025 16:18:10 GMT\",\"evStatus\":{\"batteryStatus\":64}}}},\"msgId\":\"msg-0001\"}"
+        },
+        "expect": {
+          "ok": {
+            "soc": 64,
+            "read_at_s": 1750781890
+          }
         }
       },
       {

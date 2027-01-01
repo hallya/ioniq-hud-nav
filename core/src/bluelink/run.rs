@@ -174,7 +174,12 @@ impl Run {
             (Stage::Status { s, v }, input) if !matches!(input, Input::Encrypted(_)) => {
                 // The charge is informative: any failure leaves it unknown.
                 if let Input::Received(r) = &input {
-                    self.report.soc = spa::parse_soc(r, v.ccs2).ok();
+                    let charge = spa::parse_charge(r, v.ccs2).ok();
+                    self.report.soc = charge.map(|c| c.soc);
+                    self.report.soc_age_min = charge
+                        .and_then(|c| c.read_at_s)
+                        .map(|at| (now_ms / 1000).saturating_sub(at) / 60)
+                        .and_then(|min| u32::try_from(min).ok());
                 }
                 if setup.inputs.destination.is_empty() {
                     return Ok(self.finished());
@@ -485,6 +490,7 @@ mod tests {
         let o = done(run.resume(reply("spa.json", "send_destination", "accepted"), NOW_MS));
         assert!(o.report.all_ok(), "{}", o.report.line());
         assert_eq!(o.report.soc, Some(80));
+        assert_eq!(o.report.soc_age_min, Some(12));
         assert!(!o.repair_signature);
     }
 
@@ -570,6 +576,7 @@ mod tests {
         assert_eq!(o.report.auth, Check::Ok);
         assert_eq!(o.report.vehicle, Check::Ok);
         assert_eq!(o.report.soc, Some(80));
+        assert_eq!(o.report.soc_age_min, Some(12));
         assert_eq!(o.report.send, Check::Ko("pin".into()));
     }
 
@@ -614,6 +621,7 @@ mod tests {
         let o = done(run.resume(reply("spa.json", "status", "ccs2 soc"), NOW_MS));
         assert_eq!(o.report.auth, Check::Ok);
         assert_eq!(o.report.soc, Some(80));
+        assert_eq!(o.report.soc_age_min, Some(12));
         assert_eq!(o.report.send, Check::Pending);
     }
 

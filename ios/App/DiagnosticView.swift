@@ -107,7 +107,7 @@ struct DiagnosticView: View {
 
 @MainActor
 final class DiagnosticModel: ObservableObject {
-    @Published var line = diagnosticLine(auth: .pending, vehicle: .pending, soc: nil, send: .pending, planMs: nil)
+    @Published var line = diagnosticLine(auth: .pending, vehicle: .pending, soc: nil, socAgeMin: nil, send: .pending, planMs: nil)
     @Published var note: String?
     @Published var running = false
     @Published var repairOffered = false

@@ -32,6 +32,7 @@ pub fn diagnostic_line(
     auth: CheckState,
     vehicle: CheckState,
     soc: Option<u8>,
+    soc_age_min: Option<u32>,
     send: CheckState,
     plan_ms: Option<u32>,
 ) -> String {
@@ -39,6 +40,7 @@ pub fn diagnostic_line(
         auth: auth.into(),
         vehicle: vehicle.into(),
         soc,
+        soc_age_min,
         send: send.into(),
         plan_ms,
     }

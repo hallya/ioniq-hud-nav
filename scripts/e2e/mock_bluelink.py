@@ -26,6 +26,7 @@ import re
 import secrets
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -226,7 +227,11 @@ class Handler(BaseHTTPRequestHandler):
                     check("vehicles: wrong bearer")
                 return self.send(200, fixture_response("spa.json", "vehicles", "two vehicles"))
             if method == "GET" and path == "/api/v1/spa/vehicles/veh-0001/ccs2/carstatus/latest":
-                return self.send(200, fixture_response("spa.json", "status", "ccs2 soc"))
+                # The fixture's date is fixed; the car reported 12 minutes before now.
+                body = json.loads(fixture_response("spa.json", "status", "ccs2 soc"))
+                read_at = time.gmtime(time.time() - 12 * 60 - 20)
+                body["resMsg"]["state"]["Vehicle"]["Date"] = time.strftime("%Y%m%d%H%M%S", read_at)
+                return self.send(200, json.dumps(body))
             if method == "PUT" and path == "/api/v1/user/pin":
                 try:
                     b = json.loads(body)

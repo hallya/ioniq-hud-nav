@@ -1,6 +1,7 @@
 //! The one-line status the Diagnostic screen shows and the user copies.
 //!
-//! Format: `D0.1.0 auth ok · veh ok · soc 78 · send ok · plan 41 ms`.
+//! Format: `D0.1.0 auth ok · veh ok · soc 78 (12 min) · send ok · plan 41 ms`.
+//! The time in brackets is the age of the charge: Hyundai serves a cached one.
 //! A failing check shows its short reason instead of `ok`, e.g. `auth ko:401`.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +29,8 @@ pub struct Report {
     pub vehicle: Check,
     /// State of charge in percent, if read.
     pub soc: Option<u8>,
+    /// Minutes since the car reported that charge, if it says so.
+    pub soc_age_min: Option<u32>,
     pub send: Check,
     /// Duration of the last plan computation, in milliseconds.
     pub plan_ms: Option<u32>,
@@ -39,6 +42,7 @@ impl Default for Report {
             auth: Check::Pending,
             vehicle: Check::Pending,
             soc: None,
+            soc_age_min: None,
             send: Check::Pending,
             plan_ms: None,
         }
@@ -47,7 +51,13 @@ impl Default for Report {
 
 impl Report {
     pub fn line(&self) -> String {
-        let soc = self.soc.map_or("-".to_string(), |s| s.to_string());
+        let age = match self.soc_age_min {
+            None => String::new(),
+            Some(m) if m < 120 => format!(" ({m} min)"),
+            Some(m) if m < 48 * 60 => format!(" ({} h)", m / 60),
+            Some(m) => format!(" ({} d)", m / (24 * 60)),
+        };
+        let soc = self.soc.map_or("-".to_string(), |s| format!("{s}{age}"));
         let plan = self
             .plan_ms
             .map_or("-".to_string(), |ms| format!("{ms} ms"));
@@ -102,6 +112,7 @@ mod tests {
             auth: Check::Ok,
             vehicle: Check::Ok,
             soc: Some(78),
+            soc_age_min: None,
             send: Check::Ok,
             plan_ms: Some(41),
         };
@@ -109,6 +120,23 @@ mod tests {
         assert!(r
             .line()
             .ends_with("auth ok · veh ok · soc 78 · send ok · plan 41 ms"));
+    }
+
+    #[test]
+    fn the_charge_shows_its_age() {
+        let shown = |age| {
+            let r = Report {
+                soc: Some(78),
+                soc_age_min: Some(age),
+                ..Report::default()
+            };
+            r.line()
+        };
+        assert!(shown(0).contains("· soc 78 (0 min) ·"), "{}", shown(0));
+        assert!(shown(119).contains("· soc 78 (119 min) ·"));
+        assert!(shown(120).contains("· soc 78 (2 h) ·"));
+        assert!(shown(47 * 60 + 59).contains("· soc 78 (47 h) ·"));
+        assert!(shown(48 * 60).contains("· soc 78 (2 d) ·"));
     }
 
     #[test]

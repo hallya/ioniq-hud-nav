@@ -24,6 +24,7 @@ pub mod idp;
 pub mod run;
 pub mod spa;
 pub mod stamp;
+mod time;
 pub mod upstream;
 
 #[cfg(test)]

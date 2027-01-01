@@ -6,7 +6,7 @@
 //! `Connection` and `Accept-Encoding`, which URLSession sets itself.
 
 use super::stamp::stamp;
-use super::{AppConstants, Error, Token};
+use super::{time, AppConstants, Error, Token};
 use crate::http::{Method, Request, Response};
 use serde_json::Value;
 
@@ -119,21 +119,39 @@ pub fn status_request(c: &AppConstants, s: &Session, v: &Vehicle) -> Request {
     .headers(authenticated_headers(c, s, s.access_token, v.ccs2))
 }
 
-/// High-voltage battery state of charge, in percent. Values outside
-/// 0..=100 are the car's "unknown" sentinels, not a charge.
-pub fn parse_soc(r: &Response, ccs2: u8) -> Result<u8, Error> {
+/// State of charge, and when the car reported it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct Charge {
+    /// Percent of the usable capacity.
+    pub soc: u8,
+    /// Unix seconds. Hyundai serves a cached value: without this date nobody
+    /// can tell a fresh charge from yesterday's.
+    pub read_at_s: Option<u64>,
+}
+
+/// High-voltage battery charge. Values outside 0..=100 are the car's
+/// "unknown" sentinels, not a charge. An unreadable date leaves it unknown.
+pub fn parse_charge(r: &Response, ccs2: u8) -> Result<Charge, Error> {
     let envelope = envelope(r)?;
-    let value = if ccs2 == 0 {
-        &envelope.res_msg["vehicleStatusInfo"]["vehicleStatus"]["evStatus"]["batteryStatus"]
+    let (soc, read_at_s) = if ccs2 == 0 {
+        let status = &envelope.res_msg["vehicleStatusInfo"]["vehicleStatus"];
+        (
+            &status["evStatus"]["batteryStatus"],
+            time::parse(&status["time"], time::Zone::CentralEurope),
+        )
     } else {
-        &envelope.res_msg["state"]["Vehicle"]["Green"]["BatteryManagement"]["BatteryRemain"]
-            ["Ratio"]
+        let car = &envelope.res_msg["state"]["Vehicle"];
+        (
+            &car["Green"]["BatteryManagement"]["BatteryRemain"]["Ratio"],
+            time::parse(&car["Date"], time::Zone::Utc),
+        )
     };
-    value
+    let soc = soc
         .as_f64()
         .filter(|v| (0.0..=100.0).contains(v))
         .map(|v| v.floor() as u8)
-        .ok_or(Error::Parse("soc"))
+        .ok_or(Error::Parse("soc"))?;
+    Ok(Charge { soc, read_at_s })
 }
 
 /// Trades the Bluelink PIN for a short-lived control token.
@@ -401,7 +419,7 @@ mod tests {
             );
         });
         fixtures::check_cases(step, |case, r| {
-            parse_soc(r, case["ccs2"].as_u64().expect("ccs2") as u8)
+            parse_charge(r, case["ccs2"].as_u64().expect("ccs2") as u8)
         });
     }
 

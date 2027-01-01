@@ -24,10 +24,10 @@ final class DiagnosticUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Saved."].waitForExistence(timeout: 5), "Keychain save failed")
 
         tap(app.buttons["checkButton"])
-        wait(for: line, toContain: "auth ok · veh ok · soc 80 · send -")
+        wait(for: line, toContain: "auth ok · veh ok · soc 80 (12 min) · send -")
 
         tap(app.buttons["sendButton"])
-        wait(for: line, toContain: "auth ok · veh ok · soc 80 · send ok")
+        wait(for: line, toContain: "auth ok · veh ok · soc 80 (12 min) · send ok")
         XCTAssertTrue(app.staticTexts["All ok."].exists)
     }
 

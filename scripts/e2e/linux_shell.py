@@ -183,9 +183,9 @@ def main():
     eiffel = [ffi.test_destination()]
     results = [
         scenario("check", Shell(ffi), constants, args.mock, [],
-                 "auth ok · veh ok · soc 80 · send -", CHAIN),
+                 "auth ok · veh ok · soc 80 (12 min) · send -", CHAIN),
         scenario("send", Shell(ffi), constants, args.mock, eiffel,
-                 "auth ok · veh ok · soc 80 · send ok", CHAIN + SEND),
+                 "auth ok · veh ok · soc 80 (12 min) · send ok", CHAIN + SEND),
         scenario("follow-all", Shell(ffi, follow_all=True), constants, args.mock, eiffel,
                  "auth ko:http200", None, "the 302 was followed"),
         scenario("no-cookies", Shell(ffi, cookies=False), constants, args.mock, eiffel,

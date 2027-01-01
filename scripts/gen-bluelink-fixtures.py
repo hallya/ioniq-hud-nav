@@ -19,8 +19,10 @@ import hashlib
 import hmac
 import json
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
 
 OUT = Path(__file__).resolve().parent.parent / "fixtures" / "bluelink_eu"
 UPSTREAM = "Hyundai-Kia-Connect/hyundai_kia_connect_api (MIT) at b952510"
@@ -132,6 +134,15 @@ def fp_headers(body=""):
     h["X-Timestamp"] = str(TIMESTAMP_MS)
     h["X-Fingerprint"] = fingerprint(h, body)
     return h
+
+
+def epoch(compact_time, zone):
+    """Unix seconds of a `YYYYMMDDhhmmss` local time."""
+    return int(datetime.strptime(compact_time, "%Y%m%d%H%M%S").replace(tzinfo=ZoneInfo(zone)).timestamp())
+
+
+def compact(unix_s, zone):
+    return datetime.fromtimestamp(unix_s, timezone.utc).astimezone(ZoneInfo(zone)).strftime("%Y%m%d%H%M%S")
 
 
 def spa_headers(access_token, ccs2):
@@ -362,9 +373,17 @@ def spa():
             "ccs2_request": request("GET", f"{C['spa_host']}/api/v1/spa/vehicles/veh-0001/ccs2/carstatus/latest", spa_headers(ccs, 1)),
             "legacy_request": request("GET", f"{C['spa_host']}/api/v1/spa/vehicles/veh-0002/status/latest", spa_headers(ccs, 0)),
             "responses": [
-                {"name": "ccs2 soc", "ccs2": 1, "response": response(200, ok_envelope({"state": {"Vehicle": {"Green": {"BatteryManagement": {"BatteryRemain": {"Value": 220356, "Ratio": 80}}}}}})), "expect": {"ok": 80}},
-                {"name": "ccs2 fractional soc", "ccs2": 1, "response": response(200, ok_envelope({"state": {"Vehicle": {"Green": {"BatteryManagement": {"BatteryRemain": {"Ratio": 79.6}}}}}})), "expect": {"ok": 79}},
-                {"name": "legacy soc", "ccs2": 0, "response": response(200, ok_envelope({"vehicleStatusInfo": {"vehicleStatus": {"evStatus": {"batteryStatus": 64}}}})), "expect": {"ok": 64}},
+                # CCS2 `Date` is UTC; the legacy `time` is Europe/Berlin local time, or spells GMT (upstream `parse_datetime`).
+                {"name": "ccs2 soc", "ccs2": 1, "response": response(200, ok_envelope({"state": {"Vehicle": {"Date": compact(NOW_S - 12 * 60, "UTC") + ".123", "Green": {"BatteryManagement": {"BatteryRemain": {"Value": 220356, "Ratio": 80}}}}}})), "expect": {"ok": {"soc": 80, "read_at_s": NOW_S - 12 * 60}}},
+                {"name": "ccs2 fractional soc, no date", "ccs2": 1, "response": response(200, ok_envelope({"state": {"Vehicle": {"Green": {"BatteryManagement": {"BatteryRemain": {"Ratio": 79.6}}}}}})), "expect": {"ok": {"soc": 79, "read_at_s": None}}},
+                {"name": "ccs2 iso date", "ccs2": 1, "response": response(200, ok_envelope({"state": {"Vehicle": {"Date": "2026-12-31T23:59:58Z", "Green": {"BatteryManagement": {"BatteryRemain": {"Ratio": 50}}}}}})), "expect": {"ok": {"soc": 50, "read_at_s": epoch("20261231235958", "UTC")}}},
+                {"name": "unreadable date keeps the soc", "ccs2": 1, "response": response(200, ok_envelope({"state": {"Vehicle": {"Date": "20261341990000", "Green": {"BatteryManagement": {"BatteryRemain": {"Ratio": 50}}}}}})), "expect": {"ok": {"soc": 50, "read_at_s": None}}},
+                {"name": "legacy soc, winter time", "ccs2": 0, "response": response(200, ok_envelope({"vehicleStatusInfo": {"vehicleStatus": {"time": "20270115081500", "evStatus": {"batteryStatus": 64}}}})), "expect": {"ok": {"soc": 64, "read_at_s": epoch("20270115081500", "Europe/Berlin")}}},
+                {"name": "legacy soc, summer time", "ccs2": 0, "response": response(200, ok_envelope({"vehicleStatusInfo": {"vehicleStatus": {"time": "20260715081500", "evStatus": {"batteryStatus": 64}}}})), "expect": {"ok": {"soc": 64, "read_at_s": epoch("20260715081500", "Europe/Berlin")}}},
+                {"name": "legacy soc, first minute of summer time", "ccs2": 0, "response": response(200, ok_envelope({"vehicleStatusInfo": {"vehicleStatus": {"time": "20270328030000", "evStatus": {"batteryStatus": 64}}}})), "expect": {"ok": {"soc": 64, "read_at_s": epoch("20270328030000", "Europe/Berlin")}}},
+                {"name": "legacy soc, last minute before winter time", "ccs2": 0, "response": response(200, ok_envelope({"vehicleStatusInfo": {"vehicleStatus": {"time": "20261025015900", "evStatus": {"batteryStatus": 64}}}})), "expect": {"ok": {"soc": 64, "read_at_s": epoch("20261025015900", "Europe/Berlin")}}},
+                {"name": "legacy soc, after the change to winter time", "ccs2": 0, "response": response(200, ok_envelope({"vehicleStatusInfo": {"vehicleStatus": {"time": "20261025030000", "evStatus": {"batteryStatus": 64}}}})), "expect": {"ok": {"soc": 64, "read_at_s": epoch("20261025030000", "Europe/Berlin")}}},
+                {"name": "legacy soc, gmt text", "ccs2": 0, "response": response(200, ok_envelope({"vehicleStatusInfo": {"vehicleStatus": {"time": "Tue, 24 Jun 2025 16:18:10 GMT", "evStatus": {"batteryStatus": 64}}}})), "expect": {"ok": {"soc": 64, "read_at_s": epoch("20250624161810", "UTC")}}},
                 {"name": "sentinel", "ccs2": 1, "response": response(200, ok_envelope({"state": {"Vehicle": {"Green": {"BatteryManagement": {"BatteryRemain": {"Ratio": 255}}}}}})), "expect": {"err": "parse-soc"}},
                 {"name": "missing", "ccs2": 1, "response": response(200, ok_envelope({"state": {"Vehicle": {}}})), "expect": {"err": "parse-soc"}},
                 {"name": "no data", "ccs2": 1, "response": fail("5921", "No Data Found v2"), "expect": {"err": "5921"}},
