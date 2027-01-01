@@ -1,4 +1,4 @@
-# First look at both charger sources. Output: an artifact kept one day.
+# First look at both charger sources. Output: a throwaway branch.
 name: Chargers
 
 on:
@@ -6,7 +6,7 @@ on:
     branches: ["chargers/**"]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   look:
@@ -20,8 +20,11 @@ jobs:
           curl -fsSL --retry 3 -o /tmp/fr.csv https://www.data.gouv.fr/api/1/datasets/r/4ca78c71-4ea4-475d-bd3a-d4aef88f7bf8
           python3 -I scripts/chargers-look.py
           ls -l /tmp/out
-      - uses: actions/upload-artifact@v4
-        with:
-          name: look
-          path: /tmp/out
-          retention-days: 1
+      - name: Three named files on a branch of their own, without history
+        run: |
+          set -euo pipefail
+          test "$(du -sm /tmp/out | cut -f1)" -lt 15
+          cd /tmp/out && git init -q -b chargers-raw .
+          git add fr.csv.gz ccs.json.gz other.json.gz areas.json.gz
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -qm "Throwaway: raw charger data, to be deleted"
+          git push -q --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" chargers-raw
