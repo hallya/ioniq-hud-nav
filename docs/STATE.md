@@ -81,6 +81,8 @@ Options, later: live charger occupancy; Google Maps itself in the HUD (needs an 
 
 **The user's own history** (found 2027-01-01, nothing built yet)
 - Hyundai's servers, with the login the app already has: `POST /api/v1/spa/vehicles/{id}/tripinfo` (per month or day: start time, minutes driven and idle, km, average and top speed of each trip) and `POST .../drvhistory` (30 days, per day: Wh in total, for the motor, climate, electronics and battery care, Wh recovered, km). Upstream `update_day_trip_info` and `_get_driving_info`, reading only. No charging session there.
+- myHyundai's own export (an .xlsx, 90 days) already gives each trip: date, start and end, km, minutes, kWh used and kWh recovered. Enough for consumption, so reading `tripinfo` and `drvhistory` in the app is not needed for now. Read it with care: "used" already has the recovered energy taken off; some trips end after the next one starts, so a duration can be too long; no place, temperature, charge level or charging session.
+- First comparison with `car.rs`, on motorway trips and without their route or weather: below the model in mild weather, about 10 % above it in winter. `Car::factor` stays at 1.0 until routes and weather are known; until then a winter plan may be too optimistic.
 - EU Data Act: the owner can ask hcm.dataprotection@hyundai-europe.com for battery, location, speed and powertrain data, in JSON, kept 90 days; every minute if the car speaks CCS 2.0, at the end of each drive otherwise. Charging sessions can be read from it.
 - Use: `Car::factor`, charging times, warming time, and the legs that teach the nav's habits. This is personal data: it stays on the phone or the user's Mac, never in this public repo.
 
