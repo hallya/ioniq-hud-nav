@@ -4,6 +4,7 @@ Every failure, newest first: what happened, why, what it cost, and the rule or c
 
 | Date | What happened | Root cause | Cost | Prevention |
 | --- | --- | --- | --- | --- |
+| 2027-01-01 | Asked the user for the towns of his long trips to fit the consumption model; they could not settle it | Never computed first how far the answer could move the result | One round trip with the user | Before asking the user for data, bound the result with the best and worst answer; ask only if it decides |
 | 2027-01-01 | CI failed without running: "The job was not acquired by Runner of type hosted" on the iOS job | GitHub had no macOS machine free for 15 minutes | One more push | Read the annotation before touching the code: this one only needs a new run |
 | 2027-01-01 | First planner at 48 ms for a limit of 50 | States kept as 32-byte records, and a range check in the innermost loop | Caught by the speed example before any commit | Write the speed check with the first version; separate the times from the way back, and do the checks once per leg |
 | 2027-01-01 | One of the three new navs of the exam tested the wrong thing: meant to know live traffic, it avoided tolls | Its settings were written by feel and never looked at alone | Live traffic in the nav is still untested | Before grading, drive each simulated nav alone and check that it behaves as described |
