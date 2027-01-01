@@ -1,10 +1,10 @@
 # State
 
-Updated: 2026-12-31
+Updated: 2027-01-01
 
 **Goal (user, 2026-12-31):** a better ABRP for this one car, by linking what exists instead of rebuilding navigation: pick the best route with live traffic, keep the car's nav on it so the HUD guides, precondition the battery on the way to a fast charger.
 
-**Step:** 2, EV brain. Step 1 is parked: everything works against Hyundai's real servers except the send, which waits for the car.
+**Step:** 2, EV brain: the planner works on synthetic routes, the charger database is next. Step 1 is parked: everything works against Hyundai's real servers except the send, which waits for the car.
 
 **Roadmap** (decided 2026-12-31; reasons in DECISIONS)
 1. Proof of life: send a destination from the app (parked, needs the car).
@@ -27,6 +27,12 @@ Options, later: live charger occupancy; Google Maps itself in the HUD (needs an 
 - Exported through UniFFI: `BluelinkRun` (`start`, `resume`), `fingerprint_override_from_upstream`, `test_destination` (Tour Eiffel, a public landmark), `bluelink_entropy_len`.
 - Swift shell (not compiled yet, no Swift toolchain in the cloud): `BluelinkClient` (ephemeral URLSession per run, per-task no-redirect delegate, SecKey RSA PKCS#1), `Keychain` (email, password, PIN), `SignatureRepair` (downloads upstream `cci_fingerprint.py`, stores the override in Application Support with the SHA-256 of the bundled constants, so a new build drops it). Diagnostic screen: "Send test destination", "Check connection only", "Update signature and retry", account form.
 - End-to-end tests against `scripts/e2e/mock_bluelink.py` (synthetic fixtures on 127.0.0.1; checks the IDP cookie, the unfollowed sign-in 302, the RSA-decrypted password, PIN, destination): `scripts/e2e-linux.sh` (core through UniFFI Python bindings, 4 scenarios incl. 2 self-tests; CI ffi job) and `scripts/ios-sim-test.sh` (CI job `ios-sim` on `macos-26`: Simulator build, static-link check, UI test of account entry → "Check connection only" → "Send test destination", then the mock's checks). Both green on 2026-11-04 (commit 3980d74). Failure lines of the Simulator job are annotations: readable unauthenticated through `check-runs/{job id}/annotations`.
+- Charge age: `spa::parse_charge` returns the charge and when the car reported it (CCS2 `Date` in UTC, legacy `time` in Europe/Berlin, `bluelink/time.rs`); the Diagnostic line shows `soc 80 (12 min)`, and every plan carries the time. Checked against Python's time zone data, and end to end with the mock.
+- EV brain in the core, no dependency added: `route.rs` (neutral route: geometry, sections with length, duration, climb, drop, temperature, wind), `car.rs` (consumption, charging curve, cold battery), `charger.rs` (chargers along a route), `plan.rs` (stops that arrive earliest, on a half-percent grid, every arrival rounded down).
+  - Consumption within 8 % of six published figures for this exact version (90 to 130 km/h, -10 to 23 C); 10 to 80 % within 4 % of published times at 350, 150 and 50 kW. Sources in the tests of `car.rs`.
+  - Never later than an exhaustive search on 120 random trips, and re-driven by an independent simulation. 1,300 km with 3,250 sections and 40,000 chargers: 13 ms in the cloud, limit of 50 ms enforced by `core-check.sh`.
+  - Assumed, to correct with the user's trips (step 5) or the car test: efficiency 90 % out and 80 % back, cooling above 24 C, battery warm after 30 min of driving from 24 %, 2.5 kWh to warm it near freezing, 5 min lost per stop, chargers reached at 40 km/h over 1.3 times the straight line.
+  - Not seen by the planner: speed changes inside a section, which side of a motorway a charger is on, chargers out of order or busy.
 - Synthetic copies of the four upstream files in `fixtures/bluelink_eu/upstream_synthetic/`; CI checks the script turns them into `constants_synthetic.json` (`scripts/test_app_constants.py`, run by `core-check.sh`).
 
 **Bluelink EU findings** (reference: Hyundai-Kia-Connect/hyundai_kia_connect_api, MIT, very active; re-read at upstream `b952510`, 2026-11-03, unchanged since the morning)
@@ -62,13 +68,9 @@ Options, later: live charger occupancy; Google Maps itself in the HUD (needs an 
 - ioniqforum.com sends automated readers to a TollBit paywall: do not try to read it.
 
 **Next** (step 2, no car needed)
-1. Charge age first, test-first: find the status timestamp upstream reads for CCS2 and legacy status, add it to the fixtures, return it with the SoC, show the age on the Diagnostic line and in every plan.
-2. Neutral `Route` type (geometry, sections with length, duration, speed, provider name) that the planner reads; no provider type leaks past its module.
-3. Charger database: a build script run weekly in GitHub Actions, IRVE (France) + OpenStreetMap `amenity=charging_station` (rest of Europe), written to a compact file bundled in the app. A small sanitized sample of each source goes in `fixtures/` before its parser (rule 2). Measure coverage against Open Charge Map before deciding on OCM.
-4. IONIQ 6 consumption model (77.4 kWh RWD, 18" wheels): speed, elevation, temperature, climate; cite the reference values used.
-5. DC charging curve for the 77.4 kWh pack (power by SoC, cold-battery effect).
-6. Planner on synthetic routes: SoC and its age + chargers -> stops and arrival SoC; under 50 ms on the phone, benchmark in CI.
-7. Safe-spot file for points, same weekly build as the chargers; then habits, point chooser, distance check and correction in the core (port of `scripts/sim/sim_follow.py`), once routes and the on-device planner exist.
+1. Charger database: a build script run weekly in GitHub Actions, IRVE (France) + OpenStreetMap `amenity=charging_station` (rest of Europe), written to a compact file bundled in the app. A small sanitized sample of each source goes in `fixtures/` before its parser (rule 2). Measure coverage against Open Charge Map before deciding on OCM. Geofabrik limits downloads: regions, two at a time, cached (`route-exam.yml` does it).
+2. Plan through the bridge: route and charge in, stops out, shown as text on the Diagnostic screen (rule 6, whole chain before features).
+3. Safe-spot file for points, same weekly build as the chargers; then habits, point chooser, distance check and correction in the core (port of `scripts/sim/sim_follow.py`), once routes and the on-device planner exist.
 
 **Step 1, when the car is back** (user)
 1. Preconditioning: battery cold, SoC above 25 %, option on, fast charger 30 min away or more, sent from myHyundai. If nothing starts, pick the same charger in the car's nav: if that heats, the send is the problem.
@@ -77,6 +79,6 @@ Options, later: live charger occupancy; Google Maps itself in the HUD (needs an 
 4. Once all `ok`: record sanitized real exchanges as fixtures next to the synthetic ones.
 5. Already proven on 2026-11-04 09:32: "Check connection only" gave `auth ok · veh ok · soc 83 · send -` (registration, IDP login, fingerprint gate, CCS token, vehicle list, CCS2 charge from Hyundai's cache).
 
-**Exit criterion (step 2):** reference trips coherent, plan computed in under 50 ms.
+**Exit criterion (step 2):** reference trips coherent, plan computed in under 50 ms (both met on synthetic routes), on real chargers (not yet).
 
 **Blockers:** none for step 2. Step 1 and the car tests wait for the car. Step 3 on the phone needs the user's Google Cloud project (billing card, key restricted to the app, daily quota below the free 5,000 traffic requests a month); core tests do not.

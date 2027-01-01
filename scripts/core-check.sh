@@ -16,4 +16,6 @@ cargo fmt --all --check
 cargo clippy "${offline[@]}" --all-targets -- -D warnings
 cargo test "${offline[@]}" 2>&1 | tee test.log
 grep -q 'test result: ok' test.log || { echo "core-check: no passing test run found" >&2; exit 1; }
+# The plan must take less than 50 ms; only an optimized build says so.
+cargo run "${offline[@]}" --release --example plan_speed
 python3 -I scripts/test_app_constants.py

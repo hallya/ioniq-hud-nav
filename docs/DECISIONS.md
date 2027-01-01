@@ -2,6 +2,9 @@
 
 One line each, newest first. Settled decisions are not reopened without new facts.
 
+- 2027-01-01 · The planner searches exactly (charge in half percents at every charger of the route) instead of using rules of thumb: it is fast enough, and can be checked against an exhaustive search. It minimises arrival time only; preferences (fewer stops, a given network) come later, if asked.
+- 2027-01-01 · Consumption is a small physical model with two fitted constants (rolling, drag area) and one correction factor for the user's car, not a table: it extends to slope, wind and temperature, and step 5 has one number to learn.
+- 2027-01-01 · A charge with no readable date is used, with its age unknown; no date is ever invented (upstream puts the current time there).
 - 2026-12-31 · Goal restated by the user: a better ABRP for this car that links existing pieces. The EV brain stays; no turn-by-turn, no own map data, no speed camera data (French law allows danger zones only, and the car's nav or the guiding app already warns).
 - 2026-12-31 · Routes come from Google Routes (EEA terms), not openrouteservice (no live traffic). Google's best traffic mode is the one Google Maps uses, and its European terms allow in-car use and third-party maps under safety requirements. Cost: a card, 5,000 free traffic requests a month. Results are not stored: fixtures are synthetic, calibration uses the user's own data. MapKit is the fallback.
 - 2026-12-31 · TomTom rejected for now: its portal terms exclude "Automotive Usage" and "Navigation Functionality" without a written agreement, and forbid benchmarking against competitors.

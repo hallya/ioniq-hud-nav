@@ -6,9 +6,13 @@
 
 pub mod base64;
 pub mod bluelink;
+pub mod car;
+pub mod charger;
 pub mod diag;
 pub mod geo;
 pub mod http;
+pub mod plan;
+pub mod route;
 
 /// Version of the core, shown on the Diagnostic screen.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
