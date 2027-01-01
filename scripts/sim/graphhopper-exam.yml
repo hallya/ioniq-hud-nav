@@ -1,0 +1,34 @@
+graphhopper:
+  datareader.file: map.osm.pbf
+  graph.location: graph
+  custom_models.directory: models
+  profiles:
+    - name: car
+      turn_costs:
+        vehicle_types: [motorcar, motor_vehicle]
+        u_turn_costs: 120
+      custom_model_files: [car.json]
+    - name: fast
+      turn_costs:
+        vehicle_types: [motorcar, motor_vehicle]
+        u_turn_costs: 60
+      custom_model_files: [fast.json]
+  profiles_ch: []
+  profiles_lm:
+    - profile: car
+    - profile: fast
+  graph.encoded_values: car_access, car_average_speed, road_class
+  prepare.min_network_size: 200
+  routing.snap_preventions_default: tunnel, bridge, ferry
+  routing.non_ch.max_waypoint_distance: 2000000
+  import.osm.ignored_highways: footway,cycleway,path,pedestrian,steps
+  graph.dataaccess.default_type: RAM_STORE
+server:
+  application_connectors:
+    - type: http
+      port: 8989
+      bind_host: localhost
+  admin_connectors:
+    - type: http
+      port: 8990
+      bind_host: localhost
