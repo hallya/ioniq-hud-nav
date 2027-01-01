@@ -1,0 +1,222 @@
+# Exam of the frozen route-follow method on a map of France and its neighbours (scripts/sim/exam.py).
+# Heavy, so it only runs on exam/ branches. Results are committed there.
+name: Route exam
+
+on:
+  push:
+    branches: ["exam/**"]
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  W: /home/runner/west
+
+jobs:
+  map:
+    name: Roads and chargers
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    outputs:
+      parts: ${{ steps.parts.outputs.parts }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - id: parts
+        run: |
+          python - >> "$GITHUB_OUTPUT" <<'PY'
+          import json
+          engine = dict(osrm="osrm", osrm2="osrm2", osrm3="osrm3", gh="gh", gh2="gh", live="none")
+          parts = [dict(set="new", nav=n, part=f"{i}/5", trips=100, engine=e) for n, e in engine.items() for i in range(5)]
+          parts += [dict(set=s, nav=n, part=f"{i}/2", trips=40, engine=engine[n]) for s in ("points", "clock", "silent", "dayone") for n in ("osrm", "osrm2", "gh") for i in range(2)]
+          print("parts=" + json.dumps(parts))
+          PY
+      - id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/west/map
+          key: west-map-v1
+          lookup-only: true
+      - name: Download, keep main roads and chargers, crop
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -q && sudo apt-get install -yq osmium-tool
+          pip install -q osmium==4.4.0
+          mkdir -p "$W/map" /home/runner/tmp && cd /home/runner/tmp
+          roads=motorway,motorway_link,trunk,trunk_link,primary,primary_link,secondary,secondary_link,tertiary,tertiary_link
+          for c in france monaco andorra belgium luxembourg netherlands germany switzerland liechtenstein austria italy spain; do
+            curl -fsSL --retry 5 --retry-delay 10 -o c.osm.pbf https://download.geofabrik.de/europe/$c-latest.osm.pbf
+            osmium tags-filter c.osm.pbf "w/highway=$roads" r/type=restriction -o "roads-$c.osm.pbf"
+            osmium tags-filter c.osm.pbf nw/amenity=charging_station -o "stations-$c.osm.pbf"
+            ls -lh c.osm.pbf "roads-$c.osm.pbf" | awk '{print $5, $9}'
+            rm c.osm.pbf
+          done
+          osmium merge roads-*.osm.pbf -o all.osm.pbf && rm roads-*.osm.pbf
+          osmium extract -b -5.5,41.1,12.3,52.9 -s complete_ways all.osm.pbf -o "$W/map/map.osm.pbf"
+          osmium merge stations-*.osm.pbf -o stations.osm.pbf
+          python "$GITHUB_WORKSPACE/scripts/sim/chargers.py" stations.osm.pbf "$W/map/chargers.json"
+          ls -lh "$W/map"
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /home/runner/west/map
+          key: west-map-v1
+  build:
+    name: Build ${{ matrix.engine }}
+    needs: map
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [valhalla, osrm, osrm2, osrm3, gh]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/west/${{ matrix.engine }}
+          key: west-${{ matrix.engine }}-v1
+          lookup-only: true
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/west/map
+          key: west-map-v1
+          fail-on-cache-miss: true
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          E: ${{ matrix.engine }}
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo fallocate -l 24G /more-swap && sudo chmod 600 /more-swap && sudo mkswap /more-swap > /dev/null && sudo swapon /more-swap
+          pip install -q pyvalhalla==3.9.3 osrm-bindings==26.10.0
+          mkdir -p "$W/$E" && cd "$W/$E"
+          fail() { echo "::error::$E: $(tail -c 600 log | tr '\n' ' ')"; exit 1; }
+          case $E in
+            valhalla)
+              mkdir tiles && cp "$W/map/chargers.json" .
+              python - "$PWD" <<'PY'
+          import json, sys
+          from valhalla.config import get_config
+          c = get_config(tile_extract="", tile_dir=f"{sys.argv[1]}/tiles", verbose=False)
+          c["mjolnir"].pop("tile_extract", None)
+          c["mjolnir"]["admin"] = c["mjolnir"]["timezone"] = ""
+          c["mjolnir"]["max_cache_size"] = 600000000
+          c["service_limits"].update({k: 100000 for k in c["service_limits"] if k.startswith("max_exclude_polygons")})
+          c["service_limits"]["trace"].update(max_distance=2000000, max_shape=100000)
+          json.dump(c, open(f"{sys.argv[1]}/valhalla.json", "w"))
+          PY
+              python -m valhalla valhalla_build_tiles -c valhalla.json "$W/map/map.osm.pbf" > log 2>&1 || fail
+              test -n "$(find tiles -name '*.gph' -print -quit)" || fail ;;
+            osrm*)
+              python "$GITHUB_WORKSPACE/scripts/sim/other_habits.py"
+              ln "$W/map/map.osm.pbf" map.osm.pbf
+              p=$(python -c 'import osrm, os; print(os.path.dirname(osrm.__file__))')/share/profiles/car${E#osrm}.lua
+              python -m osrm extract -p "$p" map.osm.pbf > log 2>&1 || fail
+              python -m osrm partition map.osrm > log 2>&1 || fail
+              python -m osrm customize map.osrm > log 2>&1 || fail
+              rm map.osm.pbf ;;
+            gh)
+              ln "$W/map/map.osm.pbf" map.osm.pbf
+              curl -fsSL --retry 3 -o gh.jar https://repo1.maven.org/maven2/com/graphhopper/graphhopper-web/10.2/graphhopper-web-10.2.jar
+              mkdir models && cp "$GITHUB_WORKSPACE/scripts/sim/fast.json" models/ && cp "$GITHUB_WORKSPACE/scripts/sim/graphhopper-exam.yml" gh.yml
+              java -Xmx13g -jar gh.jar import gh.yml > log 2>&1 || fail
+              rm map.osm.pbf ;;
+          esac
+          du -sh . && free -g | head -3
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /home/runner/west/${{ matrix.engine }}
+          key: west-${{ matrix.engine }}-v1
+  run:
+    name: ${{ matrix.p.set }}, ${{ matrix.p.nav }}, ${{ matrix.p.part }}
+    needs: [map, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        p: ${{ fromJSON(needs.map.outputs.parts) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q pyvalhalla==3.9.3 osrm-bindings==26.10.0 shapely==2.*
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android
+      - uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/west/valhalla
+          key: west-valhalla-v1
+          fail-on-cache-miss: true
+      - if: matrix.p.engine != 'none'
+        uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/west/${{ matrix.p.engine }}
+          key: west-${{ matrix.p.engine }}-v1
+          fail-on-cache-miss: true
+      - name: Start the nav
+        if: matrix.p.engine != 'none'
+        env:
+          E: ${{ matrix.p.engine }}
+          NAV: ${{ matrix.p.nav }}
+        run: |
+          set -euo pipefail
+          cd "$W/$E"
+          case $E in
+            osrm) port=5000 ;; osrm2) port=5001 ;; osrm3) port=5002 ;; gh) port=8989 ;;
+          esac
+          if [ "$E" = gh ]; then
+            nohup java -Xmx8g -jar gh.jar server gh.yml > /tmp/nav.log 2>&1 &
+            u="$port/route?point=48.85,2.35&point=45.46,9.19&profile=$([ "$NAV" = gh2 ] && echo fast || echo car)&instructions=false&heading=180&pass_through=true&ch.disable=true"
+          else
+            nohup python -m osrm routed --algorithm mld --max-viaroute-size 50 -p $port map.osrm > /tmp/nav.log 2>&1 &
+            u="$port/route/v1/driving/2.35,48.85;9.19,45.46?overview=false"
+          fi
+          for i in $(seq 150); do curl -sfg "http://127.0.0.1:$u" > /tmp/ok.json && break; sleep 2; done
+          test -s /tmp/ok.json || { echo "::error::$NAV does not answer: $(tail -c 500 /tmp/nav.log | tr '\n' ' ') $(curl -sg "http://127.0.0.1:$u" | head -c 300)"; exit 1; }
+          free -g | head -3
+      - name: Sit the exam
+        run: |
+          set -o pipefail
+          python scripts/sim/exam.py "$W/valhalla" "results/${{ matrix.p.set }}" --set ${{ matrix.p.set }} --nav ${{ matrix.p.nav }} --part ${{ matrix.p.part }} --trips ${{ matrix.p.trips }} 2>&1 | tee /tmp/exam.log || { echo "::error::$(tail -c 700 /tmp/exam.log | tr '\n' ' ')"; exit 1; }
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ strategy.job-index }}
+          path: results
+  keep:
+    name: Grade and keep the results on this branch
+    needs: run
+    if: always() && needs.run.result != 'skipped'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          path: scripts/sim/results/exam
+          merge-multiple: true
+      - run: |
+          pip install -q shapely==2.*
+          python scripts/sim/exam.py --grade scripts/sim/results/exam || echo "::error::grading failed"
+          cat scripts/sim/results/exam/*.md scripts/sim/results/exam/*/*.md >> "$GITHUB_STEP_SUMMARY" || true
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f scripts/sim/results/exam
+          git commit -qm "sim: results of exam run $GITHUB_RUN_NUMBER" || exit 0
+          git push -q
