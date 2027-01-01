@@ -4,6 +4,7 @@ Every failure, newest first: what happened, why, what it cost, and the rule or c
 
 | Date | What happened | Root cause | Cost | Prevention |
 | --- | --- | --- | --- | --- |
+| 2027-01-01 | CI failed without running: "The job was not acquired by Runner of type hosted" on the iOS job | GitHub had no macOS machine free for 15 minutes | One more push | Read the annotation before touching the code: this one only needs a new run |
 | 2027-01-01 | First planner at 48 ms for a limit of 50 | States kept as 32-byte records, and a range check in the innermost loop | Caught by the speed example before any commit | Write the speed check with the first version; separate the times from the way back, and do the checks once per leg |
 | 2027-01-01 | One of the three new navs of the exam tested the wrong thing: meant to know live traffic, it avoided tolls | Its settings were written by feel and never looked at alone | Live traffic in the nav is still untested | Before grading, drive each simulated nav alone and check that it behaves as described |
 | 2027-01-01 | A cancelled run committed 550 MB of public map files to `exam/west`; removed by rewriting that branch | The last job ran even after a cancel, and took every artifact, not only the results | A forced push on a branch used by nobody else | Jobs that commit: never after a cancel, only named files, with a size limit |
