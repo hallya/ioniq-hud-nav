@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      max-parallel: 12  # the download site is slow: stay reasonable
+      max-parallel: 2  # free download site with a bandwidth limit; every region is cached, so it is asked only once
       matrix:
         c: [germany/bayern, germany/nordrhein-westfalen, france/rhone-alpes, italy/nord-est, italy/nord-ovest, germany/baden-wuerttemberg,
           france/pays-de-la-loire, france/aquitaine, france/midi-pyrenees, france/bretagne, france/provence-alpes-cote-d-azur, france/ile-de-france,
@@ -50,7 +50,13 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -yq osmium-tool
           mkdir -p "$W/$N" && cd "$W/$N"
           roads=motorway,motorway_link,trunk,trunk_link,primary,primary_link,secondary,secondary_link,tertiary,tertiary_link
-          curl -fsSL --retry 5 --retry-delay 10 -o c.osm.pbf "https://download.geofabrik.de/europe/$C-latest.osm.pbf" || { echo "::error::$C could not be downloaded"; exit 1; }
+          code=0
+          for wait in 120 600 0; do
+            code=$(curl -sSL -o c.osm.pbf -w '%{http_code}' "https://download.geofabrik.de/europe/$C-latest.osm.pbf") || code="$code, cut"
+            [ "$code" = 200 ] && break
+            echo "::warning::$C: answer $code"; sleep $wait
+          done
+          [ "$code" = 200 ] || { echo "::error::$C could not be downloaded: $code"; exit 1; }
           osmium tags-filter c.osm.pbf "w/highway=$roads" r/type=restriction -o "roads-$N.osm.pbf"
           osmium tags-filter c.osm.pbf nw/amenity=charging_station -o "stations-$N.osm.pbf"
           rm c.osm.pbf && ls -lh
