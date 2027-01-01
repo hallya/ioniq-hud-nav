@@ -7,7 +7,7 @@ on:
     branches: ["exam/**"]
 
 concurrency:
-  group: ${{ github.ref }}
+  group: exam-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -23,36 +23,46 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
+      max-parallel: 12  # the download site is slow: stay reasonable
       matrix:
-        c: [france, monaco, andorra, belgium, luxembourg, netherlands, germany, switzerland, liechtenstein, austria, italy, spain]
+        c: [germany/bayern, germany/nordrhein-westfalen, france/rhone-alpes, italy/nord-est, italy/nord-ovest, germany/baden-wuerttemberg,
+          france/pays-de-la-loire, france/aquitaine, france/midi-pyrenees, france/bretagne, france/provence-alpes-cote-d-azur, france/ile-de-france,
+          monaco, belgium, luxembourg, switzerland, liechtenstein, germany/hessen,
+          germany/rheinland-pfalz, germany/saarland, france/alsace, france/auvergne, france/basse-normandie, france/bourgogne,
+          france/centre, france/champagne-ardenne, france/franche-comte, france/haute-normandie, france/languedoc-roussillon, france/limousin,
+          france/lorraine, france/nord-pas-de-calais, france/picardie, france/poitou-charentes, austria, netherlands,
+          spain]
     steps:
+      - id: name
+        run: echo "n=$(echo '${{ matrix.c }}' | tr / -)" >> "$GITHUB_OUTPUT"
       - id: cache
         uses: actions/cache/restore@v4
         with:
-          path: /home/runner/west/${{ matrix.c }}
-          key: west-roads-${{ matrix.c }}-v1
+          path: /home/runner/west/${{ steps.name.outputs.n }}
+          key: west-roads-${{ steps.name.outputs.n }}-v1
       - name: Download, keep main roads and chargers
         if: steps.cache.outputs.cache-hit != 'true'
         env:
           C: ${{ matrix.c }}
+          N: ${{ steps.name.outputs.n }}
         run: |
           set -euo pipefail
           sudo apt-get update -q && sudo apt-get install -yq osmium-tool
-          mkdir -p "$W/$C" && cd "$W/$C"
+          mkdir -p "$W/$N" && cd "$W/$N"
           roads=motorway,motorway_link,trunk,trunk_link,primary,primary_link,secondary,secondary_link,tertiary,tertiary_link
-          curl -fsSL --retry 5 --retry-delay 10 -o c.osm.pbf https://download.geofabrik.de/europe/$C-latest.osm.pbf
-          osmium tags-filter c.osm.pbf "w/highway=$roads" r/type=restriction -o "roads-$C.osm.pbf"
-          osmium tags-filter c.osm.pbf nw/amenity=charging_station -o "stations-$C.osm.pbf"
+          curl -fsSL --retry 5 --retry-delay 10 -o c.osm.pbf "https://download.geofabrik.de/europe/$C-latest.osm.pbf" || { echo "::error::$C could not be downloaded"; exit 1; }
+          osmium tags-filter c.osm.pbf "w/highway=$roads" r/type=restriction -o "roads-$N.osm.pbf"
+          osmium tags-filter c.osm.pbf nw/amenity=charging_station -o "stations-$N.osm.pbf"
           rm c.osm.pbf && ls -lh
       - if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: /home/runner/west/${{ matrix.c }}
-          key: west-roads-${{ matrix.c }}-v1
+          path: /home/runner/west/${{ steps.name.outputs.n }}
+          key: west-roads-${{ steps.name.outputs.n }}-v1
       - uses: actions/upload-artifact@v4
         with:
-          name: country-${{ matrix.c }}
-          path: /home/runner/west/${{ matrix.c }}
+          name: country-${{ steps.name.outputs.n }}
+          path: /home/runner/west/${{ steps.name.outputs.n }}
           compression-level: 0
           retention-days: 1
   map:
