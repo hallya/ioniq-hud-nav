@@ -17,6 +17,14 @@ env:
   W: /home/runner/west
 
 jobs:
+  tidy:
+    name: Stop the first run, which downloads whole countries twice
+    runs-on: ubuntu-latest
+    concurrency:
+      group: refs/heads/exam/west
+      cancel-in-progress: true
+    steps:
+      - run: echo done
   country:
     name: Roads of ${{ matrix.c }}
     runs-on: ubuntu-latest
