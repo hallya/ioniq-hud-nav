@@ -17,10 +17,49 @@ env:
   W: /home/runner/west
 
 jobs:
+  country:
+    name: Roads of ${{ matrix.c }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        c: [france, monaco, andorra, belgium, luxembourg, netherlands, germany, switzerland, liechtenstein, austria, italy, spain]
+    steps:
+      - id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/west/${{ matrix.c }}
+          key: west-roads-${{ matrix.c }}-v1
+      - name: Download, keep main roads and chargers
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          C: ${{ matrix.c }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q && sudo apt-get install -yq osmium-tool
+          mkdir -p "$W/$C" && cd "$W/$C"
+          roads=motorway,motorway_link,trunk,trunk_link,primary,primary_link,secondary,secondary_link,tertiary,tertiary_link
+          curl -fsSL --retry 5 --retry-delay 10 -o c.osm.pbf https://download.geofabrik.de/europe/$C-latest.osm.pbf
+          osmium tags-filter c.osm.pbf "w/highway=$roads" r/type=restriction -o "roads-$C.osm.pbf"
+          osmium tags-filter c.osm.pbf nw/amenity=charging_station -o "stations-$C.osm.pbf"
+          rm c.osm.pbf && ls -lh
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /home/runner/west/${{ matrix.c }}
+          key: west-roads-${{ matrix.c }}-v1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: country-${{ matrix.c }}
+          path: /home/runner/west/${{ matrix.c }}
+          compression-level: 0
+          retention-days: 1
   map:
     name: Roads and chargers
+    needs: country
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 60
     outputs:
       parts: ${{ steps.parts.outputs.parts }}
     steps:
@@ -42,22 +81,19 @@ jobs:
           path: /home/runner/west/map
           key: west-map-v1
           lookup-only: true
-      - name: Download, keep main roads and chargers, crop
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: country-*
+          path: /home/runner/tmp
+          merge-multiple: true
+      - name: Merge and crop
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           sudo apt-get update -q && sudo apt-get install -yq osmium-tool
           pip install -q osmium==4.4.0
-          mkdir -p "$W/map" /home/runner/tmp && cd /home/runner/tmp
-          roads=motorway,motorway_link,trunk,trunk_link,primary,primary_link,secondary,secondary_link,tertiary,tertiary_link
-          for c in france monaco andorra belgium luxembourg netherlands germany switzerland liechtenstein austria italy spain; do
-            curl -fsSL --retry 5 --retry-delay 10 -o c.osm.pbf https://download.geofabrik.de/europe/$c-latest.osm.pbf
-            osmium tags-filter c.osm.pbf "w/highway=$roads" r/type=restriction -o "roads-$c.osm.pbf"
-            osmium tags-filter c.osm.pbf nw/amenity=charging_station -o "stations-$c.osm.pbf"
-            ls -lh c.osm.pbf "roads-$c.osm.pbf" | awk '{print $5, $9}'
-            rm c.osm.pbf
-          done
+          mkdir -p "$W/map" && cd /home/runner/tmp && ls -lh
           osmium merge roads-*.osm.pbf -o all.osm.pbf && rm roads-*.osm.pbf
           osmium extract -b -5.5,41.1,12.3,52.9 -s complete_ways all.osm.pbf -o "$W/map/map.osm.pbf"
           osmium merge stations-*.osm.pbf -o stations.osm.pbf
