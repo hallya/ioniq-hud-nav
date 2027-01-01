@@ -1,0 +1,25 @@
+# First look at both charger sources: columns, sizes, oddities, a few rows. Output: the job log.
+name: Chargers
+
+on:
+  push:
+    branches: ["chargers/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: France
+        if: always()
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o /tmp/fr.csv -w '%{http_code} %{size_download} bytes %{time_total} s %{url_effective}\n' https://www.data.gouv.fr/api/1/datasets/r/4ca78c71-4ea4-475d-bd3a-d4aef88f7bf8
+          python3 -I scripts/chargers-look.py france /tmp/fr.csv
+      - name: OpenStreetMap through Overpass
+        if: always()
+        run: python3 -I scripts/chargers-look.py osm
