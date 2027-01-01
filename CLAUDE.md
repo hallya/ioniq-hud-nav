@@ -1,6 +1,7 @@
 # Working rules for this repo
 
-Read `docs/STATE.md` first, then only what the current task needs.
+## Start here
+Read `docs/STATE.md`, then the sheet of its "Next task", then only what that sheet lists. Do not open the other docs, `vendor/` or `scripts/sim/results/` without a reason. The user does not have to explain the task: if he only says "continue", do the next one.
 
 ## Test-first
 1. **Logic in `core/` is written test-first.** Write the failing test, watch it fail, then write the code. A test that passes before the code exists is checking nothing.
@@ -15,8 +16,9 @@ Read `docs/STATE.md` first, then only what the current task needs.
 
 ## Learning from failures
 8. **Every failure gets a row in `docs/LESSONS.md`,** newest first: what happened, root cause, cost, and the rule or check added. A failure caught by a test counts too.
-9. **Skim `docs/LESSONS.md` before similar work,** and turn a lesson that repeats into a rule here.
+9. **Before similar work, run `scripts/topic.sh TOPIC...`:** it prints the decisions and lessons on those topics, not the whole files. Turn a lesson that repeats into a rule here.
 
 ## Communication
 - Code, commits and docs in English.
-- Keep `docs/STATE.md` current at the end of each work session; record decisions in `docs/DECISIONS.md`.
+- One task, one conversation. To end it: tick or delete what is done in the sheet, move lasting facts to `docs/reference/`, set the next task in `docs/STATE.md`, record decisions in `docs/DECISIONS.md`, then tell the user he can open a new conversation.
+- `scripts/docs-check.py` (in `core-check.sh`) keeps these files short and linked.

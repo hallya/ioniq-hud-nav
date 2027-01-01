@@ -1,0 +1,4 @@
+# Skipped by searches (rg): third-party code and raw results
+vendor/
+scripts/sim/results/
+Cargo.lock
