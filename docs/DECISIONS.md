@@ -2,6 +2,8 @@
 
 One line each, newest first. Settled decisions are not reopened without new facts. Do not read it whole: `scripts/topic.sh TOPIC...` prints the lines that matter.
 
+- 2027-01-02 · planner · A plan starts only from a charge the car reported, never from a made-up one, and always says how old it is. The core writes the plan's text, as it writes the Diagnostic line, so the same words are checked on Linux and on the screen.
+- 2027-01-02 · build · The charger file is bundled at build, not downloaded by the app: the weekly rebuild keeps it fresh, and planning works without a network. CI also runs on `try/**` branches, and `main` moves only once they are green.
 - 2027-01-02 · chargers · The charger file says how a car gets in (streets, motorway area, which side), and the planner counts a measured cost for an exit: without it, one stop in the first plans was on the opposite carriageway, 20 km away.
 - 2027-01-02 · chargers · Powers in the file are what this car gets: Tesla's 250 kW posts count for 100 kW (400 V hardware, 800 V car).
 - 2027-01-02 · chargers · The file is published on a `data` branch with a single commit, not on `main`: no history to grow, an address the app can read, and last week's file stays when a run fails.

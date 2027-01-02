@@ -4,6 +4,7 @@ Every failure, newest first: what happened, why, what it cost, and the rule or c
 
 | Date | Topic | What happened | Root cause | Cost | Prevention |
 | --- | --- | --- | --- | --- | --- |
+| 2027-01-02 | planner | The plan's text said 774 km for a trip that every other tool calls 775 | One rounding for all distances: down, right for a place on the road, wrong for a total. The test used 775.4, where both agree | Seen on the first real text, before any commit | Test a rounding with a value where the two ways differ |
 | 2027-01-02 | chargers | The first plan on real data stopped at Fastned Suhr, on the other carriageway: 20 km of detour | The opposite area is not on the map, so the station passed for open to both sides | Caught by comparing every planned stop with a real routing engine, before any commit on `main` | Judge a plan with an engine that knows the roads, not by reading it: the stop looked perfect |
 | 2027-01-02 | chargers | The build script crashed on the full data after passing its tests | A charging hub is also tagged as a service area, a case no sample had | One minute | Run on the whole real data before calling a parser done, then add the case to the sample |
 | 2027-01-01 | user | Asked the user for the towns of his long trips to fit the consumption model; they could not settle it | Never computed first how far the answer could move the result | One round trip with the user | Before asking the user for data, bound the result with the best and worst answer; ask only if it decides |
