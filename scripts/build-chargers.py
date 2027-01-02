@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Build the app's charger file: every public station in Europe where the car can
-take 50 kW or more, from the French national base and OpenStreetMap.
+"""Build the app's charger file: every public station in Europe where the user's
+IONIQ 6 can take 50 kW or more, from the French national base and OpenStreetMap.
 
     python3 -I scripts/build-chargers.py IRVE.csv OSM.json OUT --built YYYY-MM-DD [--previous OLD]
 
@@ -10,8 +10,9 @@ what is dropped is counted, with the reason. Stops if a source looks cut, or if
 it lost more than a tenth of its stations since OLD.
 
 OUT is text, one station a line after the header, read by core/src/charger.rs:
-latitude and longitude in 1/100,000 of a degree, kW, side, name. Side is R or L
-for a motorway area that only the traffic passing it on that side can enter.
+latitude and longitude in 1/100,000 of a degree, kW, access, name. Access is
+empty in streets; on a motorway area, the side people drive on: R or L if only
+the traffic passing on that side can enter, r or l if both directions can.
 """
 
 import argparse
@@ -32,7 +33,7 @@ METRES_PER_DEG = 111_195.08
 SAME_STATION_M = 50  # two sides of a motorway are further apart
 SAME_AS_FRENCH_M = 300  # both sources place by hand
 IN_AREA_M = 60
-OPPOSITE_M = 2000
+OPPOSITE_M = 3000  # best on 12 real trips, see docs/reference/chargers.md
 MAX_FALL = 0.9
 CREDIT = (
     "Base nationale des IRVE (transport.data.gouv.fr), Licence Ouverte 2.0; "
@@ -59,7 +60,7 @@ class Station:
     lon: float
     kw: float
     name: str
-    side: str = ""
+    access: str = ""
     bare: bool = False  # the name is only the operator's
 
 
@@ -82,6 +83,12 @@ def kilowatts(text):
     found = [float(n.replace(",", ".")) for n in re.findall(r"\d+(?:[.,]\d+)?(?![\d.,]*\s*[VA]\b)", text)]
     found = [n / 1000 if n >= 5 * MAX_KW else n for n in found]
     return max((n for n in found if n <= MAX_KW), default=0)
+
+
+def for_this_car(kw, operator):
+    """Tesla's 250 kW cabinets stop at 500 V, where an 800 V Hyundai or Kia from
+    before 2025 gets 97 to 100 kW (InsideEVs); its 500 kW ones go to 1000 V."""
+    return min(kw, 100) if kw <= 250 and "tesla" in operator.casefold() else kw
 
 
 def label(brand, detail):
@@ -152,8 +159,10 @@ def french(path, dropped):
                 dropped["place"] += 1
             else:
                 number = r["id_station_itinerance"].replace("*", "")
-                name = label(r["nom_enseigne"] or r["nom_operateur"], r["nom_station"])
-                points[number if STATION_ID.fullmatch(number) else place].append(Station(*place, kw, name))
+                brand = r["nom_enseigne"] or r["nom_operateur"]
+                kw = for_this_car(kw, f"{brand} {r['nom_operateur']}")
+                station = Station(*place, kw, label(brand, r["nom_station"]))
+                points[number if STATION_ID.fullmatch(number) else place].append(station)
     stations = []
     for rows in points.values():
         (lat, lon), _ = collections.Counter((p.lat, p.lon) for p in rows).most_common(1)[0]
@@ -199,7 +208,8 @@ def openstreetmap(elements, already, dropped):
         elif any(metres((lat, lon), (s.lat, s.lon)) < SAME_AS_FRENCH_M for s in known.near(lat, lon)):
             dropped["already in the French base"] += 1
         else:
-            stations.append(Station(lat, lon, osm_kilowatts(t), label(brand, detail), bare=not detail))
+            kw = for_this_car(osm_kilowatts(t), f"{brand} {t.get('operator')}")
+            stations.append(Station(lat, lon, kw, label(brand, detail), bare=not detail))
     return group(stations)
 
 
@@ -250,8 +260,8 @@ def read_areas(elements):
     return areas
 
 
-def with_sides(stations, areas):
-    """Marks the stations that only one direction can enter.
+def with_access(stations, areas):
+    """Marks the stations of motorway areas, and which direction can enter them.
 
     An area with another one opposite serves its own side only; alone, it is
     often at a junction and open to both, unless the operator names a direction.
@@ -276,11 +286,12 @@ def with_sides(stations, areas):
             for a in dict.fromkeys(grid.near(*area.centre, reach=2))
             if a is not area
         )
+        side = "L" if drives_left(*here) else "R"
         one_way = not BOTH_WAYS.search(s.name) and (opposite or ONE_WAY.search(s.name))
         result.append(
             replace(
                 s,
-                side=("L" if drives_left(*here) else "R") if one_way else "",
+                access=side if one_way else side.lower(),
                 name=label(s.name, area.name) if s.bare else s.name,
             )
         )
@@ -288,7 +299,7 @@ def with_sides(stations, areas):
 
 
 def write(path, built, counts, stations):
-    lines = sorted(f"{s.lat * 1e5:.0f}\t{s.lon * 1e5:.0f}\t{int(s.kw)}\t{s.side}\t{s.name[:80]}" for s in stations)
+    lines = sorted(f"{s.lat * 1e5:.0f}\t{s.lon * 1e5:.0f}\t{int(s.kw)}\t{s.access}\t{s.name[:80]}" for s in stations)
     body = "".join(line + "\n" for line in lines).encode()
     head = ["hudnav-chargers 1", f"built {built}", *(f"{k} {n}" for k, n in counts.items()), f"credit {CREDIT}"]
     head.append(f"sha256 {hashlib.sha256(body).hexdigest()}")
@@ -326,10 +337,11 @@ def main():
         sys.exit("build-chargers: a source gave no station")
     if args.previous:
         check_fall(args.previous, counts)
-    stations = with_sides(france + osm, read_areas(answer["elements"]))
+    stations = with_access(france + osm, read_areas(answer["elements"]))
     write(args.out, args.built, counts, stations)
-    sides = collections.Counter(s.side for s in stations)
-    print(f"one side only: {sides['R'] + sides['L']}; file: {Path(args.out).stat().st_size} bytes")
+    access = collections.Counter(s.access for s in stations)
+    print(f"on motorway areas: {len(stations) - access['']}, of which one direction only: {access['R'] + access['L']}")
+    print(f"file: {Path(args.out).stat().st_size} bytes")
 
 
 if __name__ == "__main__":

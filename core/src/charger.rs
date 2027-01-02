@@ -10,18 +10,29 @@ pub struct Charger {
     pub at: LatLon,
     /// Highest DC power of one plug.
     pub power_kw: f64,
-    pub side: Side,
+    pub access: Access,
 }
 
-/// Where a car must pass to enter the station.
+/// How a car enters the station.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    /// From streets, so from a motorway through an exit.
+    Streets,
+    /// From a motorway area. `side` is the one people drive on there, where the
+    /// traffic that enters directly sees the area.
+    Area { side: Side, one_way: bool },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
-    /// From any road.
-    Any,
-    /// On a motorway area that only the traffic passing it on its right enters.
-    Right,
-    /// The same where people drive on the left.
     Left,
+    Right,
+}
+
+impl Access {
+    pub const fn area(side: Side, one_way: bool) -> Self {
+        Self::Area { side, one_way }
+    }
 }
 
 /// The file `scripts/build-chargers.py` makes.
@@ -85,10 +96,12 @@ fn read_line(line: &str) -> Option<Charger> {
     let mut degrees = || Some(f64::from(fields.next()?.parse::<i32>().ok()?) / 1e5);
     let at = LatLon::new(degrees()?, degrees()?);
     let power_kw = f64::from(fields.next()?.parse::<u16>().ok()?);
-    let side = match fields.next()? {
-        "" => Side::Any,
-        "R" => Side::Right,
-        "L" => Side::Left,
+    let access = match fields.next()? {
+        "" => Access::Streets,
+        "R" => Access::area(Side::Right, true),
+        "L" => Access::area(Side::Left, true),
+        "r" => Access::area(Side::Right, false),
+        "l" => Access::area(Side::Left, false),
         _ => return None,
     };
     let name = fields.next()?.to_owned();
@@ -96,7 +109,7 @@ fn read_line(line: &str) -> Option<Charger> {
         name,
         at,
         power_kw,
-        side,
+        access,
     })
 }
 
@@ -116,6 +129,8 @@ pub struct Near {
     pub along_m: f64,
     /// Straight distance from the route.
     pub off_m: f64,
+    /// To drive from the route to the charger, and again on the way back.
+    pub way_m: f64,
 }
 
 const CELL_DEG: f64 = 0.05;
@@ -123,6 +138,12 @@ const CELL_DEG: f64 = 0.05;
 const AREA_DEPTH_M: f64 = 500.0;
 /// Closer than this the route drives through the station, on either side.
 const THROUGH_M: f64 = 20.0;
+/// Streets are longer than the straight line.
+const STREET_FACTOR: f64 = 1.3;
+/// Way to the exit and its ramps, on top of the streets; also to cross to an
+/// area on the other side. Mean of 861 chargers beside 12 motorway trips, see
+/// docs/reference/chargers.md.
+const EXIT_M: f64 = 1400.0;
 const METRES_PER_DEG: f64 = 111_195.08;
 
 /// Chargers within `max_off_m` of the route that it can enter, in driving order.
@@ -159,15 +180,18 @@ pub fn along(line: &[LatLon], length_m: f64, chargers: &[Charger], max_off_m: f6
                     (off, driven[i] + share * (driven[i + 1] - driven[i]), left)
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0))?;
-            let enters = match c.side {
-                Side::Any => true,
-                _ if off_m <= THROUGH_M => true,
-                side => off_m <= AREA_DEPTH_M && left == (side == Side::Left),
+            let (enters, exit) = match c.access {
+                Access::Streets => (true, true),
+                Access::Area { side, one_way } => {
+                    let own = off_m <= THROUGH_M || left == (side == Side::Left);
+                    (!one_way || own && off_m <= AREA_DEPTH_M, !own)
+                }
             };
             (off_m <= max_off_m && enters).then_some(Near {
                 charger,
                 along_m: (along_m * scale).min(length_m),
                 off_m,
+                way_m: off_m * STREET_FACTOR + if exit { EXIT_M } else { 0.0 },
             })
         })
         .collect();
@@ -209,7 +233,7 @@ pub mod tests {
             name: format!("km {km}"),
             at,
             power_kw,
-            side: Side::Any,
+            access: Access::area(Side::Right, false),
         }
     }
 
@@ -236,11 +260,14 @@ pub mod tests {
                 name: "Fastned Aire de Vémars Est".into(),
                 at: LatLon::new(49.07175, 2.55298),
                 power_kw: 300.0,
-                side: Side::Right,
+                access: Access::area(Side::Right, true),
             }
         );
-        assert_eq!(find("Applegreen Electric - Warwick South").side, Side::Left);
-        assert_eq!(find("IONITY Vrigny").side, Side::Any);
+        assert_eq!(
+            find("Applegreen Electric - Warwick South").access,
+            Access::area(Side::Left, true)
+        );
+        assert_eq!(find("IONITY Vrigny").access, Access::Streets);
         assert!(find("edp Charge - ALM-00097/98").at.lon < 0.0);
     }
 
@@ -279,31 +306,55 @@ pub mod tests {
     #[test]
     fn a_motorway_area_serves_only_its_side() {
         let r = road(&[(100.0, 120.0)]);
-        let on = |side, east_m| Charger {
-            side,
+        let on = |access, east_m| Charger {
+            access,
             ..charger(50.0, east_m, 300.0)
         };
         // The road goes north, so its right is east.
         for (c, near) in [
-            (on(Side::Right, 150.0), true),
-            (on(Side::Right, -150.0), false),
-            (on(Side::Left, -150.0), true),
-            (on(Side::Left, 150.0), false),
-            (on(Side::Any, -150.0), true),
+            (on(Access::area(Side::Right, true), 150.0), true),
+            (on(Access::area(Side::Right, true), -150.0), false),
+            (on(Access::area(Side::Left, true), -150.0), true),
+            (on(Access::area(Side::Left, true), 150.0), false),
+            (on(Access::area(Side::Right, false), -150.0), true),
             // The route drives through the station.
-            (on(Side::Right, -10.0), true),
+            (on(Access::area(Side::Right, true), -10.0), true),
             // Another road, next to the motorway.
-            (on(Side::Right, 900.0), false),
-            (on(Side::Any, 900.0), true),
+            (on(Access::area(Side::Right, true), 900.0), false),
+            (on(Access::area(Side::Right, false), 900.0), true),
         ] {
-            let got = along(&r.geometry, r.length_m(), &[c.clone()], 3000.0);
+            let got = along(&r.geometry, r.length_m(), std::slice::from_ref(&c), 3000.0);
             assert_eq!(got.len(), usize::from(near), "{c:?}");
         }
         // The other way, the other one.
         let back: Vec<LatLon> = r.geometry.iter().rev().copied().collect();
-        let both = [on(Side::Right, 150.0), on(Side::Right, -150.0)];
+        let both = [
+            on(Access::area(Side::Right, true), 150.0),
+            on(Access::area(Side::Right, true), -150.0),
+        ];
         let got = along(&back, r.length_m(), &both, 3000.0);
         assert_eq!(got.iter().map(|n| n.charger).collect::<Vec<_>>(), vec![1]);
+    }
+
+    /// Measured on real roads: an exit and the way back are 3.6 km on average
+    /// for chargers 350 m away, an area next to nothing.
+    #[test]
+    fn an_exit_is_longer_than_the_straight_line() {
+        let r = road(&[(100.0, 120.0)]);
+        let way = |access| {
+            let c = Charger {
+                access,
+                ..charger(50.0, 350.0, 300.0)
+            };
+            along(&r.geometry, r.length_m(), &[c], 3000.0)[0].way_m * 2.0
+        };
+        assert!((way(Access::Streets) - 3600.0).abs() < 200.0);
+        for one_way in [false, true] {
+            let way = way(Access::area(Side::Right, one_way));
+            assert!((way - 900.0).abs() < 100.0);
+        }
+        // Open to both directions, but on the other side: a bridge or an exit.
+        assert!((way(Access::area(Side::Left, false)) - 3600.0).abs() < 200.0);
     }
 
     #[test]
@@ -347,7 +398,7 @@ pub mod tests {
                 name: String::new(),
                 at: LatLon::new(43.5 + random() * 4.0, 0.5 + random() * 5.0),
                 power_kw: 300.0,
-                side: Side::Any,
+                access: Access::Streets,
             })
             .collect();
         let close = |c: &Charger| {

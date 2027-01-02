@@ -3,7 +3,7 @@
 
 use hudnav_core::bluelink::spa::Charge;
 use hudnav_core::car::Car;
-use hudnav_core::charger::{Charger, Side};
+use hudnav_core::charger::{Access, Charger};
 use hudnav_core::geo::LatLon;
 use hudnav_core::plan::{plan, Wishes};
 use hudnav_core::route::{Route, Section};
@@ -41,7 +41,7 @@ fn main() {
                 )
             },
             power_kw: [50.0, 150.0, 300.0][i % 3],
-            side: Side::Any,
+            access: Access::Streets,
         })
         .collect();
     let route = Route {

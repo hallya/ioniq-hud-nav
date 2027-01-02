@@ -27,12 +27,12 @@ spec.loader.exec_module(build)
 
 
 def read(text):
-    """The file as {name: (lat, lon, kW, side)}, and its header."""
+    """The file as {name: (lat, lon, kW, access)}, and its header."""
     head, body = {}, []
     for line in text.splitlines():
         if "sha256" in head:
-            lat, lon, kw, side, name = line.split("\t")
-            body.append((name, (int(lat) / 1e5, int(lon) / 1e5, int(kw), side)))
+            lat, lon, kw, access, name = line.split("\t")
+            body.append((name, (int(lat) / 1e5, int(lon) / 1e5, int(kw), access)))
         else:
             key, _, value = line.partition(" ")
             head[key] = value
@@ -77,7 +77,7 @@ class Whole(unittest.TestCase):
 
     def test_french_stations(self):
         _, got = self.stations()
-        self.assertEqual(got["Tesla - Val-de-Meuse, France"], (47.9915, 5.5128, 250, ""), "the place most rows give")
+        self.assertEqual(got["Tesla - Val-de-Meuse, France"], (47.9915, 5.5128, 100, ""), "the place most rows give")
         self.assertEqual(got["IONITY Vrigny"][2], 350, "'Accès réservé' also marks public networks")
         self.assertEqual(got["Kallista-Yaway - Breteuil"][2], 400, "neither 12800 W nor the total of the station")
         self.assertEqual(got["e-Totem - DASSIN Lemon Hôtel Avignon"][2], 150, "no plug ticked, but 150 kW")
@@ -99,17 +99,25 @@ class Whole(unittest.TestCase):
         for gone in ("LamA", "Vattenfall", "Powerdot", "Sodetrel", "Gateshead", "LKW"):
             self.assertFalse([n for n in got if gone in n], gone)
 
+    def test_tesla_gives_this_car_less_than_it_says(self):
+        for kw, gets in ((250, 100), (150, 100), (72, 72), (500, 500)):
+            self.assertEqual(build.for_this_car(kw, "Tesla"), gets)
+            self.assertEqual(build.for_this_car(kw, "TESLA SUPERCHARGER"), gets)
+            self.assertEqual(build.for_this_car(kw, "IONITY"), kw)
+        _, got = self.stations()
+        self.assertEqual(got["Tesla Supercharger - Warwick - Northbound Supercharger"][2], 100)
+
     def test_motorway_areas(self):
         _, got = self.stations()
-        side = {n: s[3] for n, s in got.items()}
-        self.assertEqual(side["Fastned Aire de Vémars Est"], "R")
-        self.assertEqual(side["Fastned Aire de Vémars Ouest"], "R")
-        self.assertEqual(side["Electra A10 - Aire de Cézac (direction Paris)"], "R", "no area opposite, but the name says it")
-        self.assertEqual(side["Applegreen Electric - Warwick South"], "L", "the British drive on the left")
+        access = {n: s[3] for n, s in got.items()}
+        self.assertEqual(access["Fastned Aire de Vémars Est"], "R")
+        self.assertEqual(access["Fastned Aire de Vémars Ouest"], "R")
+        self.assertEqual(access["Electra A10 - Aire de Cézac (direction Paris)"], "R", "no area opposite, but the name says it")
+        self.assertEqual(access["Applegreen Electric - Warwick South"], "L", "the British drive on the left")
         two_ways = next(n for n in got if "Chavanon" in n)
-        self.assertEqual(side[two_ways], "")
-        self.assertEqual(side["IONITY Vrigny"], "")
-        self.assertEqual(sorted(s for n, s in side.items() if "autostrom" in n.lower()), ["R", "R"])
+        self.assertEqual(access[two_ways], "r")
+        self.assertEqual(access["IONITY Vrigny"], "")
+        self.assertEqual(sorted(s for n, s in access.items() if "autostrom" in n.lower()), ["R", "R"])
 
     def test_counts_what_it_drops_and_why(self):
         report = self.run_script().stdout
@@ -179,8 +187,18 @@ class Pieces(unittest.TestCase):
     def test_an_area_names_a_station_without_a_name(self):
         outline = [(48.0, 2.0), (48.0, 2.002), (48.001, 2.002), (48.001, 2.0)]
         station = build.Station(48.0005, 2.001, 300, build.label("", ""), bare=True)
-        got = build.with_sides([station], [build.Area("Aire du Test", outline)])
-        self.assertEqual((got[0].name, got[0].side), ("Aire du Test", ""))
+        got = build.with_access([station], [build.Area("Aire du Test", outline)])
+        self.assertEqual((got[0].name, got[0].access), ("Aire du Test", "r"))
+
+    def test_areas_up_to_3_km_apart_are_opposite(self):
+        def area(name, north_m, east_m):
+            lat, lon = 48 + north_m / build.METRES_PER_DEG, 2 + east_m / build.METRES_PER_DEG / 0.669
+            return build.Area(name, [(lat, lon), (lat, lon + 0.002), (lat + 0.001, lon + 0.002), (lat + 0.001, lon)])
+
+        station = build.Station(48.0005, 2.001, 300, "Station")
+        for north, east, access in ((0, 250, "R"), (2800, 250, "R"), (3500, 250, "r"), (0, 155, "r")):
+            got = build.with_access([station], [area("Here", 0, 0), area("There", north, east)])
+            self.assertEqual(got[0].access, access, (north, east))
 
     def test_who_drives_on_the_left(self):
         for place, left in {

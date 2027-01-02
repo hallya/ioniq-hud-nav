@@ -1,32 +1,83 @@
-# Throwaway: the whole chain on real data, and real routes to judge it.
+# Builds the app's charger file every week, tries it on the reference trips and
+# publishes it as the only commit of the `data` branch: no history to grow, and
+# an address the app can read. When a step fails, last week's file stays.
 name: Chargers
 
 on:
+  schedule:
+    - cron: "23 4 * * 0"
+  workflow_dispatch:
+    inputs:
+      accept_fall:
+        description: Publish even if a source lost more than a tenth of its stations
+        type: boolean
+        default: false
   push:
-    branches: ["chargers/**"]
+    branches: [main, "chargers/**"]
+    paths:
+      - .github/workflows/chargers.yml
+      - scripts/build-chargers.py
+      - scripts/chargers.overpassql
+      - core/src/charger.rs
+      - core/examples/reference_trips.rs
+
+concurrency:
+  group: chargers-${{ github.ref }}
 
 permissions:
   contents: write
 
+env:
+  CARGO_TERM_COLOR: never
+
 jobs:
-  look:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - run: |
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Download both sources
+        run: |
           set -euo pipefail
-          mkdir /tmp/out
-          curl -fsSL --retry 3 -o /tmp/fr.csv https://www.data.gouv.fr/api/1/datasets/r/4ca78c71-4ea4-475d-bd3a-d4aef88f7bf8
-          curl -fsS --retry 3 --retry-delay 60 -A "ioniq-hud-nav (github.com/${{ github.repository }})" -o /tmp/osm.json --data-urlencode "data@scripts/chargers.overpassql" https://overpass-api.de/api/interpreter
-          ls -l /tmp/fr.csv /tmp/osm.json
-          python3 -I scripts/build-chargers.py /tmp/fr.csv /tmp/osm.json /tmp/out/chargers.txt --built "$(date -u +%F)"
-          python3 -I scripts/tmp/trips.py /tmp/out/chargers.txt /tmp/out/trips.json.gz
-          ls -l /tmp/out
-      - run: |
+          mkdir /tmp/in /tmp/out
+          curl -fsSL --retry 5 --retry-delay 60 -o /tmp/in/irve.csv \
+            https://www.data.gouv.fr/api/1/datasets/r/4ca78c71-4ea4-475d-bd3a-d4aef88f7bf8
+          curl -fsS --retry 5 --retry-delay 120 -o /tmp/in/osm.json \
+            -A "ioniq-hud-nav (github.com/$GITHUB_REPOSITORY)" \
+            --data-urlencode "data@scripts/chargers.overpassql" https://overpass-api.de/api/interpreter
+          ls -l /tmp/in
+      - name: Build
+        env:
+          ACCEPT_FALL: ${{ inputs.accept_fall }}
+        run: |
           set -euo pipefail
-          test "$(du -sm /tmp/out | cut -f1)" -lt 15
-          cd /tmp/out && git init -q -b chargers-raw .
-          git add chargers.txt trips.json.gz
-          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -qm "Throwaway: to be deleted"
-          git push -q --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" chargers-raw
+          previous=()
+          published=$(git ls-remote origin refs/heads/data)  # empty before the first time; a network error stops here
+          if [ "$ACCEPT_FALL" != true ] && [ -n "$published" ]; then
+            git fetch -q --depth 1 origin data
+            git show FETCH_HEAD:chargers.txt > /tmp/in/previous.txt
+            previous=(--previous /tmp/in/previous.txt)
+          fi
+          python3 -I scripts/build-chargers.py /tmp/in/irve.csv /tmp/in/osm.json /tmp/out/chargers.txt \
+            --built "$(date -u +%F)" "${previous[@]}" | tee report.log
+          { echo "### Chargers"; sed 's/^/- /' report.log; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Plan the reference trips on it
+        run: |
+          set -euo pipefail
+          cargo run --config .cargo/vendor.toml --offline --locked --release --example reference_trips -- \
+            /tmp/out/chargers.txt fixtures/trips | tee trips.log
+          { echo '```'; cat trips.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish
+        if: github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          test "$(stat -c %s /tmp/out/chargers.txt)" -lt 5000000 || { echo "::error::file too big, not published"; exit 1; }
+          cp docs/data-branch.md /tmp/out/README.md
+          cd /tmp/out
+          git init -q -b data .
+          git add chargers.txt README.md
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -qm "Chargers of $(date -u +%F)"
+          git push -q --force "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" data
