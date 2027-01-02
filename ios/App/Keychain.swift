@@ -1,12 +1,13 @@
 import Foundation
 import Security
 
-/// Bluelink email, password and PIN, in the iPhone Keychain only.
+/// Bluelink email, password and PIN, and Google key, in the iPhone Keychain only.
 /// Never written to a file, a log or the Diagnostic line.
 enum Keychain {
     static let email = "email"
     static let password = "password"
     static let pin = "pin"
+    static let googleKey = "google-key"
 
     private static let service = "com.hallya.ioniqhudnav.bluelink"
 

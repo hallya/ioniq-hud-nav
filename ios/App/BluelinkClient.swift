@@ -53,7 +53,8 @@ enum BluelinkClient {
         }
     }
 
-    private static func perform(_ r: HttpRequest, in session: URLSession) async -> RunInput {
+    /// Sends any request of the core as given; also used for Google.
+    static func perform(_ r: HttpRequest, in session: URLSession) async -> RunInput {
         guard let url = URL(string: r.url) else { return .failed(code: 0) }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.httpMethod = r.method
@@ -102,11 +103,11 @@ enum BluelinkClient {
         return Data(bytes)
     }
 
-    private static func nowMs() -> UInt64 {
+    static func nowMs() -> UInt64 {
         UInt64(Date().timeIntervalSince1970 * 1000)
     }
 
-    private static var language: String {
+    static var language: String {
         Locale.current.language.languageCode?.identifier ?? "en"
     }
 

@@ -11,7 +11,7 @@ final class DiagnosticUITests: XCTestCase {
         app.launch()
     }
 
-    func testCheckConnectionThenSendThenPlan() throws {
+    func testCheckConnectionThenSendThenCompareRoutes() throws {
         let line = app.staticTexts["statusLine"]
         XCTAssertTrue(line.waitForExistence(timeout: 20), "the Diagnostic screen did not appear")
         XCTAssertTrue(line.label.contains("auth -"), "fresh line: \(line.label)")
@@ -30,24 +30,47 @@ final class DiagnosticUITests: XCTestCase {
         wait(for: line, toContain: "auth ok · veh ok · soc 80 (12 min) · send ok")
         XCTAssertTrue(app.staticTexts["All ok."].exists)
 
-        scroll(to: app.buttons["planButton"])
-        tap(app.buttons["planButton"])
+        // Without a Google key: the built-in route. The bundled chargers change
+        // every week, so their names are not checked here: scripts/e2e-linux.sh
+        // does, on a file of its own.
+        let planButton = app.buttons["planButton"]
+        scroll(to: planButton)
+        tap(planButton)
+        waitUntilEnabled(planButton)
         let plan = app.staticTexts["planText"]
         scroll(to: plan)
-        // The bundled chargers change every week, so their names are not
-        // checked here: scripts/e2e-linux.sh does, on a file of its own.
-        let shown = #"^Leave at 80 % \(read 1\d min ago\)\nkm \d+ · .+\n\s*\d+ → \d+ % in \d+ min, \d+ kW\n(.+\n)*Arrive at \d+ %\n775 km · "#
-        XCTAssertNotNil(plan.label.range(of: shown, options: .regularExpression), "plan: \(plan.label)")
+        let head = #"^Leave at 80 % \(read 1\d min ago\)\nAssumed: 10 °C, no wind, no slope\n"#
+        let way = #"Arrive (tomorrow )?at \d\d:\d\d with \d+ %(, \d+ min later)?\n775 km · .+ stopped\n(km \d+ · .+\n\s*\d+ → \d+ % in \d+ min, \d+ kW(\n|$))+"#
+        check(plan, #"\#(head)No live traffic in these times\n\n1\. Paris to Marseille\n\#(way)$"#)
+        let credit = app.staticTexts["routeCredit"]
+        scroll(to: credit)
+        check(credit, "© OpenStreetMap contributors")
         let sources = app.staticTexts["planSources"]
         scroll(to: sources)
-        let credit = #"Chargers of \d{4}-\d\d-\d\d: .*© OpenStreetMap contributors"#
-        XCTAssertNotNil(sources.label.range(of: credit, options: .regularExpression), "sources: \(sources.label)")
+        check(sources, #"^Chargers of \d{4}-\d\d-\d\d: .*© OpenStreetMap contributors"#)
+
+        // With one: two ways from Google, the jammed one second.
+        let keyField = app.secureTextFields["googleKeyField"]
+        scroll(to: keyField, down: false)
+        if !keyField.isHittable { app.swipeDown() }
+        type("e2e-google-key", into: keyField)
+        closeKeyboard()
+        tap(app.buttons["googleKeyButton"])
+        type("Paris", into: app.textFields["fromField"])
+        type("Marseille", into: app.textFields["toField"])
+        closeKeyboard()
+        tap(planButton)
+        waitUntilEnabled(planButton)
+        scroll(to: app.descendants(matching: .any)["routesMap"].firstMatch)
+        keepScreenshot("routes-map")
+        scroll(to: plan)
+        check(plan, #"\#(head)\n1\. A77 et A7\nCet itinéraire comporte des péages\.\n\#(way)\n2\. A6 et A7\n\#(way)$"#)
+        scroll(to: credit)
+        XCTAssertEqual(credit.label, "Google Maps")
+        keepScreenshot("routes-text")
 
         scroll(to: line, down: false)
-        XCTAssertNotNil(
-            line.label.range(of: #"send ok · plan \d+ ms$"#, options: .regularExpression),
-            "line after the plan: \(line.label)"
-        )
+        check(line, #"send ok · route ok · plan \d+ ms$"#)
     }
 
     func testAPlanNeedsACharge() throws {
@@ -56,6 +79,25 @@ final class DiagnosticUITests: XCTestCase {
         let plan = app.staticTexts["planText"]
         scroll(to: plan)
         XCTAssertTrue(plan.label.hasPrefix("Check the connection first"), "plan: \(plan.label)")
+    }
+
+    /// The button is disabled while the routes are asked and planned.
+    private func waitUntilEnabled(_ button: XCUIElement) {
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: button)
+        XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 60), .completed, "the plan never ended")
+    }
+
+    private func check(_ element: XCUIElement, _ pattern: String) {
+        let found = element.label.range(of: pattern, options: .regularExpression)
+        XCTAssertNotNil(found, "\(element.label) does not match \(pattern)")
+    }
+
+    /// In the result bundle, to look at the map.
+    private func keepScreenshot(_ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
     }
 
     /// The keyboard of the previous field can cover the next one: close it

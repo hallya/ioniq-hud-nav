@@ -79,6 +79,20 @@ impl Error {
     }
 }
 
+/// What to do about a refusal, from its [`Error::code`].
+pub fn advice(code: &str) -> &'static str {
+    match code {
+        "key" => "Google does not know this key: copy it again.",
+        "keyapp" => "The key's restriction does not allow this app: add com.hallya.ioniqhudnav.",
+        "service" => "Turn on Routes API in the Google project, and allow it for the key.",
+        "billing" => "The Google project has no billing account.",
+        "quota" => "The Google quota is used up for now.",
+        "noroute" => "Google found no road between these places.",
+        code if code.starts_with("net") => "Google could not be reached.",
+        _ => "Unexpected answer from Google.",
+    }
+}
+
 /// Google's address, unless the constants bundled for a test name a server.
 pub fn host(constants_json: &str) -> String {
     serde_json::from_str::<Value>(constants_json)
@@ -663,6 +677,25 @@ mod tests {
         let html = Response::new(200, "<html>a hotel's sign-in page</html>");
         assert_eq!(read(&html, TEMP_C), Err(Error::Format));
         assert_eq!(Error::Network(-1009).code(), "net1009");
+    }
+
+    #[test]
+    fn every_refusal_the_user_can_fix_says_how() {
+        use Error::*;
+        let fixable = [
+            Key,
+            KeyApp,
+            Service,
+            Billing,
+            Quota,
+            NoRoute,
+            Network(-1009),
+        ];
+        let other = advice(&Http(500).code());
+        for e in fixable {
+            assert_ne!(advice(&e.code()), other, "{e:?}");
+        }
+        assert_eq!(advice(&Format.code()), other);
     }
 
     /// The example of Google's documentation of the algorithm.

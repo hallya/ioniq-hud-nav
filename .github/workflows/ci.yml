@@ -62,6 +62,20 @@ jobs:
           workspaces: ffi
       - name: Build, launch and UI-test on the Simulator
         run: scripts/ios-sim-test.sh
+      - name: Take the screenshots out of the result
+        if: always()
+        run: |
+          mkdir -p build/screenshots
+          xcrun xcresulttool export attachments --path build/ios-sim-test.xcresult \
+            --output-path build/screenshots || echo "no screenshot"
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: build/screenshots
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Keep the logs
         if: failure()
         uses: actions/upload-artifact@v4

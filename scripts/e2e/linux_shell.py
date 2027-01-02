@@ -293,6 +293,12 @@ def plan_scenarios(ffi, charge, real, constants, mock):
     problems += checks["failures"]
     if checks["calls"] != ["POST /directions/v2:computeRoutes"]:
         problems.append(f"calls {checks['calls']}")
+    for c in report.choices:
+        ends = [(round(p.lat, 2), round(p.lon, 2)) for p in (c.line[0], c.line[-1])]
+        if ends != [(48.86, 2.35), (43.3, 5.37)]:
+            problems.append(f"the line of {c.name} goes {ends}")
+    if "app" not in ffi.google_advice("keyapp"):
+        problems.append("no advice on a refused key")
     if routes.provider() != "Google Maps":
         problems.append(f"credit {routes.provider()!r}")
     results.append(verdict("google", problems, took))

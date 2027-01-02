@@ -3,7 +3,8 @@
 # Builds the core for the Simulator, bundles the mock server's constants,
 # checks the core is linked statically, then runs the UI test: account entry,
 # "Check connection only", "Send test destination", all against
-# scripts/e2e/mock_bluelink.py, then a plan on this week's charger file.
+# scripts/e2e/mock_bluelink.py, then a plan and a comparison of Google's routes
+# on this week's charger file.
 # From the repo root:
 #   scripts/ios-sim-test.sh
 # Full output goes to build/ios-sim-test.log. The bundled constants point at
@@ -57,7 +58,7 @@ run cargo run --quiet --manifest-path ffi/Cargo.toml --bin uniffi-bindgen -- gen
   --library ffi/target/debug/libhudnav_ffi.dylib --language swift --out-dir "$GEN"
 mv -f "$GEN/hudnav_ffiFFI.modulemap" "$GEN/module.modulemap"
 
-stage "Mock Bluelink server"
+stage "Mock server"
 python3 -I scripts/e2e/mock_bluelink.py --port "$PORT" \
   --constants-out "$GEN/bluelink_constants.json" >>"$LOG" 2>"$OUT/mock-sim.log" &
 MOCK=$!
@@ -132,7 +133,8 @@ chain = [
 ]
 send = ["PUT /api/v1/user/pin", "POST /api/v2/spa/vehicles/veh-0001/location/routes"]
 problems = list(checks["failures"])
-if checks["calls"] != chain + chain + send:
+google = ["POST /directions/v2:computeRoutes"]
+if checks["calls"] != chain + chain + send + google:
     problems.append("calls: " + ", ".join(checks["calls"]))
 if problems:
     print("FAILED")

@@ -370,8 +370,13 @@ pub fn google_request(constants_json: String, query: GoogleQuery) -> HttpRequest
     .into()
 }
 
-/// What a provider proposes; it stays on the Rust side, and nowhere else:
-/// Google's results may not be stored.
+/// What to do when Google refuses, from the code of the error.
+#[uniffi::export]
+pub fn google_advice(code: String) -> String {
+    google::advice(&code).into()
+}
+
+/// What a provider proposes. To use and show, not to store: Google's terms.
 #[derive(uniffi::Object)]
 pub struct Routes {
     inner: route::Answer,
@@ -431,10 +436,18 @@ pub struct Plan {
     pub stopped_s: f64,
 }
 
+#[derive(uniffi::Record)]
+pub struct Point {
+    pub lat: f64,
+    pub lon: f64,
+}
+
 /// One way to go; no plan when the car cannot drive it.
 #[derive(uniffi::Record)]
 pub struct Choice {
     pub name: String,
+    /// To draw on a map.
+    pub line: Vec<Point>,
     pub plan: Option<Plan>,
 }
 
@@ -493,9 +506,19 @@ impl Planner {
             text: diag::comparison_text(answer, &found, charge, now_s, utc_offset_s, chargers),
             choices: found
                 .into_iter()
-                .map(|c| Choice {
-                    name: answer.alternatives[c.alternative].name.clone(),
-                    plan: c.found.ok().map(|p| Plan {
+                .map(|c| (&answer.alternatives[c.alternative], c.found))
+                .map(|(alternative, found)| Choice {
+                    name: alternative.name.clone(),
+                    line: alternative
+                        .route
+                        .geometry
+                        .iter()
+                        .map(|p| Point {
+                            lat: p.lat,
+                            lon: p.lon,
+                        })
+                        .collect(),
+                    plan: found.ok().map(|p| Plan {
                         stops: p.stops.iter().map(|s| stop(s, chargers)).collect(),
                         arrival_soc: p.arrival_soc,
                         drive_s: p.drive_s,
