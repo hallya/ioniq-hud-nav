@@ -106,6 +106,15 @@ fn find_header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a st
         .map(|(_, v)| v.as_str())
 }
 
+/// Short code of a request that got no answer, from the shell's error code
+/// (e.g. `URLError` -1009 offline, -1200 TLS), 0 when unknown.
+pub fn network_code(code: i32) -> String {
+    match code {
+        0 => "net".into(),
+        code => format!("net{}", code.unsigned_abs()),
+    }
+}
+
 /// One value encoded as Python's `quote_plus`: letters, digits and `-_.~`
 /// kept, space as `+`, every other byte as `%XX`.
 pub fn encode_component(value: &str) -> String {

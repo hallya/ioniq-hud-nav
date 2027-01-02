@@ -10,6 +10,7 @@ pub mod car;
 pub mod charger;
 pub mod diag;
 pub mod geo;
+pub mod google;
 pub mod http;
 pub mod plan;
 pub mod route;

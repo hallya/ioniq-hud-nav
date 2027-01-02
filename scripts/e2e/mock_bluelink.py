@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Mock Bluelink EU server for end-to-end tests. Python 3.9+ stdlib only.
+"""Mock Bluelink EU and Google Routes server for end-to-end tests. Python 3.9+
+stdlib only.
 
 Serves the whole chain the app runs (device id, IDP login, CCI/CCS tokens,
 vehicles, charge, PIN, send destination) on 127.0.0.1, with the synthetic
@@ -10,7 +11,10 @@ refuse and the protocol tests cannot see from the core alone:
 - the sign-in redirect is NOT followed (a followed one lands on /redirect);
 - the password decrypts with the server's RSA key (PKCS#1 v1.5) to the
   test password: a fresh 2048-bit key is made at each start;
-- the PIN and the destination arrive as sent.
+- the PIN and the destination arrive as sent;
+- Google gets the key, the app's identity, the fields and the two addresses.
+  Its answer is synthetic: two ways from Paris to Marseille, on the road of
+  fixtures/trips/paris-marseille.json.
 
 Writes the app constants for this server (hosts on 127.0.0.1, synthetic ids)
 to --constants-out, then serves until killed. GET /__checks returns
@@ -31,6 +35,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from google_reply import places, refusal, route  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "fixtures" / "bluelink_eu"
 
@@ -41,6 +48,9 @@ PIN = "1234"
 KID = "e2e-kid"
 CODE = "E2E-CODE"
 DESTINATION = "Tour Eiffel"
+GOOGLE_KEY = "e2e-google-key"
+BUNDLE_ID = "com.hallya.ioniqhudnav"
+TRIP = ("Paris", "Marseille")
 
 
 def fixture_response(file, step, case):
@@ -48,6 +58,23 @@ def fixture_response(file, step, case):
         if c["name"] == case:
             return c["response"]["body"]
     raise KeyError(f"{file} {step} {case}")
+
+
+def google_answer():
+    """Google's first choice has 40 min of jam near Lyon; the other way, on the
+    same road to keep the test simple, takes 15 min more than usual."""
+    trip = json.loads((ROOT / "fixtures" / "trips" / "paris-marseille.json").read_text())
+    points = [tuple(p) for p in trip["points"]]
+    steps = [(round(m), round(s)) for m, s in trip["sections"]]
+    usual = sum(s for _, s in steps)
+    n = len(points) - 1
+    first, last = n * 55 // 100, n * 60 // 100
+    jammed = route("A6 et A7", points, steps, usual + 2400,
+                   [(first, "NORMAL"), (last, "TRAFFIC_JAM"), (n, "NORMAL")])
+    longer = [(m, round(s * (1 + 900 / usual))) for m, s in steps]
+    calm = route("A77 et A7", points, longer, sum(s for _, s in longer), [(n, "NORMAL")],
+                 warnings=["Cet itinéraire comporte des péages."])
+    return {"routes": [jammed, calm], "geocodingResults": places()}
 
 
 # --- RSA, enough to decrypt what the app encrypts --------------------------
@@ -252,6 +279,23 @@ class Handler(BaseHTTPRequestHandler):
                 if self.headers.get("AuthorizationCCSP") != "Bearer ctl-token":
                     check("send: wrong control token")
                 return self.send(200, fixture_response("spa.json", "send_destination", "accepted"))
+            if method == "POST" and path == "/directions/v2:computeRoutes":
+                try:
+                    b = json.loads(body)
+                except ValueError:
+                    b = {}
+                if self.headers.get("X-Goog-Api-Key") != GOOGLE_KEY:
+                    answer = refusal(403, "PERMISSION_DENIED", "API_KEY_IOS_APP_BLOCKED")
+                    return self.send(403, json.dumps(answer))
+                if self.headers.get("X-Ios-Bundle-Identifier") != BUNDLE_ID:
+                    check("google: wrong bundle id")
+                if "routes.polyline.encodedPolyline" not in (self.headers.get("X-Goog-FieldMask") or ""):
+                    check("google: no field mask")
+                if (b.get("origin"), b.get("destination")) != tuple({"address": a} for a in TRIP):
+                    check("google: wrong addresses")
+                if b.get("computeAlternativeRoutes") is not True:
+                    check("google: no alternatives asked")
+                return self.send(200, json.dumps(google_answer()), [("Content-Type", "application/json")])
             check(f"unexpected call: {method} {path}")
             return self.send(404, "not found")
 
@@ -264,7 +308,8 @@ def main():
 
     base = f"http://127.0.0.1:{args.port}"
     constants = json.loads((FIXTURES / "constants_synthetic.json").read_text())
-    for host in ("idp_host", "cci_host", "spa_host"):
+    # The real constants name no google_host: the core then uses Google's.
+    for host in ("idp_host", "cci_host", "spa_host", "google_host"):
         constants[host] = base
     constants["oneapp_redirect_uri"] = f"{base}/redirect"
     args.constants_out.parent.mkdir(parents=True, exist_ok=True)

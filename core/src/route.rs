@@ -27,6 +27,29 @@ pub struct Route {
     pub sections: Vec<Section>,
 }
 
+/// One way to go, among those a provider proposes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Alternative {
+    /// The main roads, e.g. `A6 and A7`; may be empty.
+    pub name: String,
+    /// To show with the route, as providers require.
+    pub warnings: Vec<String>,
+    /// Time lost to traffic now, 0 when it runs better than usual.
+    pub delay_s: f64,
+    pub route: Route,
+}
+
+/// What a provider answers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Answer {
+    /// At least one.
+    pub alternatives: Vec<Alternative>,
+    /// False without live traffic.
+    pub live: bool,
+    /// Only a part of an address was understood.
+    pub guessed_place: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RouteError {
     Empty,

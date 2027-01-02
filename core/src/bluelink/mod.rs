@@ -171,8 +171,7 @@ impl Error {
             Error::TokenExpired => "token".into(),
             Error::Pin => "pin".into(),
             Error::NoVehicle => "noveh".into(),
-            Error::Network(0) => "net".into(),
-            Error::Network(code) => format!("net{}", code.unsigned_abs()),
+            Error::Network(code) => crate::http::network_code(*code),
             Error::Parse(what) => format!("parse-{what}"),
         }
     }

@@ -45,6 +45,7 @@ pub struct Report {
     pub soc: Option<u8>,
     pub soc_age_min: Option<u32>,
     pub send: CheckState,
+    pub route: CheckState,
     /// Measured by the shell: the core has no clock.
     pub plan_ms: Option<u32>,
 }
@@ -57,6 +58,7 @@ impl From<diag::Report> for Report {
             soc: r.soc,
             soc_age_min: r.soc_age_min,
             send: r.send.into(),
+            route: r.route.into(),
             plan_ms: r.plan_ms,
         }
     }
@@ -76,6 +78,7 @@ pub fn diagnostic_line(report: Report) -> String {
         soc: report.soc,
         soc_age_min: report.soc_age_min,
         send: report.send.into(),
+        route: report.route.into(),
         plan_ms: report.plan_ms,
     }
     .line()
@@ -123,6 +126,33 @@ pub struct HttpResponse {
     /// Final URL after redirects.
     pub url: String,
     pub body: String,
+}
+
+impl From<http::Request> for HttpRequest {
+    fn from(r: http::Request) -> Self {
+        Self {
+            method: r.method.as_str().to_string(),
+            url: r.url,
+            headers: r
+                .headers
+                .into_iter()
+                .map(|(name, value)| Header { name, value })
+                .collect(),
+            body: r.body,
+            follow_redirects: r.follow_redirects,
+        }
+    }
+}
+
+impl From<HttpResponse> for http::Response {
+    fn from(r: HttpResponse) -> Self {
+        Self {
+            status: r.status,
+            headers: r.headers.into_iter().map(|h| (h.name, h.value)).collect(),
+            url: r.url,
+            body: r.body,
+        }
+    }
 }
 
 #[derive(uniffi::Record)]
@@ -247,16 +277,7 @@ impl BluelinkRun {
 
     pub fn resume(&self, input: RunInput, now_ms: u64) -> RunStep {
         let input = match input {
-            RunInput::Received { response } => run::Input::Received(http::Response {
-                status: response.status,
-                headers: response
-                    .headers
-                    .into_iter()
-                    .map(|h| (h.name, h.value))
-                    .collect(),
-                url: response.url,
-                body: response.body,
-            }),
+            RunInput::Received { response } => run::Input::Received(response.into()),
             RunInput::Encrypted { ciphertext } => run::Input::Encrypted(ciphertext),
             RunInput::Failed { code } => run::Input::Failed(code),
         };
@@ -274,19 +295,7 @@ impl BluelinkRun {
 
 fn step(effect: run::Effect) -> RunStep {
     match effect {
-        run::Effect::Send(r) => RunStep::Send {
-            request: HttpRequest {
-                method: r.method.as_str().to_string(),
-                url: r.url,
-                headers: r
-                    .headers
-                    .into_iter()
-                    .map(|(name, value)| Header { name, value })
-                    .collect(),
-                body: r.body,
-                follow_redirects: r.follow_redirects,
-            },
-        },
+        run::Effect::Send(r) => RunStep::Send { request: r.into() },
         run::Effect::EncryptPassword { public_key_der } => {
             RunStep::EncryptPassword { public_key_der }
         }
@@ -325,31 +334,79 @@ pub fn test_destination() -> Destination {
     }
 }
 
-// ---- Plan ---------------------------------------------------------------
+// ---- Routes -------------------------------------------------------------
 
-use hudnav_core::{car::Car, charger, plan, route, trip};
+use hudnav_core::{car::Car, charger, google, plan, route, trip};
 
-/// A route from a provider; it stays on the Rust side.
+/// From one address to another, as typed.
+#[derive(uniffi::Record)]
+pub struct GoogleQuery {
+    pub from: String,
+    pub to: String,
+    /// The user's own key, restricted to this app.
+    pub key: String,
+    pub bundle_id: String,
+    /// `fr`.
+    pub language: String,
+    /// `FR`, empty if unknown.
+    pub region: String,
+}
+
+/// `constants_json`: the app's constants; only those of a test name a server.
+#[uniffi::export]
+pub fn google_request(constants_json: String, query: GoogleQuery) -> HttpRequest {
+    let key = google::Key {
+        key: query.key,
+        bundle_id: query.bundle_id,
+    };
+    google::request(
+        &google::host(&constants_json),
+        &key,
+        &google::Place::Address(query.from),
+        &google::Place::Address(query.to),
+        &query.language,
+        &query.region,
+    )
+    .into()
+}
+
+/// What a provider proposes; it stays on the Rust side, and nowhere else:
+/// Google's results may not be stored.
 #[derive(uniffi::Object)]
-pub struct Route {
-    inner: route::Route,
+pub struct Routes {
+    inner: route::Answer,
 }
 
 #[uniffi::export]
-impl Route {
-    /// To show next to the route, as providers require.
+impl Routes {
+    /// From the answer to [`google_request`].
+    #[uniffi::constructor]
+    pub fn from_google(input: RunInput) -> Result<Arc<Self>, BridgeError> {
+        let answer = match input {
+            RunInput::Received { response } => google::read(&response.into(), trip::TEMP_C),
+            RunInput::Failed { code } => Err(google::Error::Network(code)),
+            RunInput::Encrypted { .. } => Err(google::Error::Format),
+        };
+        let inner = answer.map_err(|e| BridgeError::Invalid { code: e.code() })?;
+        Ok(Arc::new(Self { inner }))
+    }
+
+    /// Paris to Marseille without traffic, until the user has a Google key.
+    #[uniffi::constructor]
+    pub fn built_in() -> Arc<Self> {
+        Arc::new(Self {
+            inner: trip::built_in(),
+        })
+    }
+
+    /// To show next to the routes, as providers require.
     pub fn provider(&self) -> String {
-        self.inner.provider.clone()
+        let first = self.inner.alternatives.first();
+        first.map_or(String::new(), |a| a.route.provider.clone())
     }
 }
 
-/// Paris to Marseille without traffic, until Google gives routes (step 3).
-#[uniffi::export]
-pub fn built_in_route() -> Arc<Route> {
-    Arc::new(Route {
-        inner: trip::built_in(),
-    })
-}
+// ---- Plan ---------------------------------------------------------------
 
 #[derive(uniffi::Record)]
 pub struct Stop {
@@ -374,11 +431,19 @@ pub struct Plan {
     pub stopped_s: f64,
 }
 
+/// One way to go; no plan when the car cannot drive it.
 #[derive(uniffi::Record)]
-pub struct PlanReport {
-    /// For the Diagnostic screen; says why when there is no plan.
-    pub text: String,
+pub struct Choice {
+    pub name: String,
     pub plan: Option<Plan>,
+}
+
+#[derive(uniffi::Record)]
+pub struct Comparison {
+    /// For the Diagnostic screen; says why when a way has no plan.
+    pub text: String,
+    /// Earliest arrival first.
+    pub choices: Vec<Choice>,
 }
 
 /// The chargers of Europe, loaded once, and the planner that stops at them.
@@ -407,23 +472,37 @@ impl Planner {
         self.db.credit.clone()
     }
 
-    /// Takes tens of milliseconds: not on the main thread.
-    pub fn plan(&self, route: Arc<Route>, charge: Charge, now_ms: u64) -> PlanReport {
+    /// Takes tens of milliseconds a route: not on the main thread.
+    /// `utc_offset_s`: of the iPhone's time zone now.
+    pub fn compare(
+        &self,
+        routes: Arc<Routes>,
+        charge: Charge,
+        now_ms: u64,
+        utc_offset_s: i32,
+    ) -> Comparison {
         let charge = spa::Charge {
             soc: charge.soc,
             read_at_s: charge.read_at_s,
         };
-        let chargers = &self.db.chargers;
+        let (answer, chargers) = (&routes.inner, &self.db.chargers);
         let (car, wishes) = (Car::default(), plan::Wishes::default());
-        let found = plan::plan(&route.inner, charge, car, chargers, wishes);
-        PlanReport {
-            text: diag::plan_text(&route.inner, charge, now_ms / 1000, &found, chargers),
-            plan: found.ok().map(|p| Plan {
-                stops: p.stops.iter().map(|s| stop(s, chargers)).collect(),
-                arrival_soc: p.arrival_soc,
-                drive_s: p.drive_s,
-                stopped_s: p.stopped_s,
-            }),
+        let found = plan::compare(&answer.alternatives, charge, car, chargers, wishes);
+        let now_s = now_ms / 1000;
+        Comparison {
+            text: diag::comparison_text(answer, &found, charge, now_s, utc_offset_s, chargers),
+            choices: found
+                .into_iter()
+                .map(|c| Choice {
+                    name: answer.alternatives[c.alternative].name.clone(),
+                    plan: c.found.ok().map(|p| Plan {
+                        stops: p.stops.iter().map(|s| stop(s, chargers)).collect(),
+                        arrival_soc: p.arrival_soc,
+                        drive_s: p.drive_s,
+                        stopped_s: p.stopped_s,
+                    }),
+                })
+                .collect(),
         }
     }
 }

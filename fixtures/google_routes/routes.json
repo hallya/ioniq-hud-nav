@@ -1,0 +1,171 @@
+{
+ "request": {
+  "method": "POST",
+  "url": "https://routes.googleapis.com/directions/v2:computeRoutes",
+  "headers": [
+   [
+    "Content-Type",
+    "application/json"
+   ],
+   [
+    "X-Goog-Api-Key",
+    "synthetic-key"
+   ],
+   [
+    "X-Ios-Bundle-Identifier",
+    "com.example.test"
+   ],
+   [
+    "X-Goog-FieldMask",
+    "routes.description,routes.warnings,routes.distanceMeters,routes.duration,routes.staticDuration,routes.polyline.encodedPolyline,routes.legs.steps.distanceMeters,routes.legs.steps.staticDuration,routes.travelAdvisory.speedReadingIntervals,fallbackInfo,geocodingResults"
+   ]
+  ],
+  "body": "{\"origin\":{\"address\":\"Lyon\"},\"destination\":{\"location\":{\"latLng\":{\"latitude\":48.85826,\"longitude\":2.2945}}},\"travelMode\":\"DRIVE\",\"routingPreference\":\"TRAFFIC_AWARE_OPTIMAL\",\"computeAlternativeRoutes\":true,\"extraComputations\":[\"TRAFFIC_ON_POLYLINE\"],\"polylineQuality\":\"HIGH_QUALITY\",\"languageCode\":\"fr\",\"regionCode\":\"fr\"}"
+ },
+ "responses": [
+  {
+   "name": "two alternatives",
+   "response": {
+    "status": 200,
+    "headers": [],
+    "url": "",
+    "body": "{\"routes\":[{\"legs\":[{\"steps\":[{\"distanceMeters\":500,\"staticDuration\":\"60s\"},{\"distanceMeters\":89500,\"staticDuration\":\"2700s\"},{\"distanceMeters\":10000,\"staticDuration\":\"600s\"},{\"staticDuration\":\"0s\"}]}],\"distanceMeters\":100000,\"duration\":\"4260s\",\"staticDuration\":\"3360s\",\"polyline\":{\"encodedPolyline\":\"_kwwG_seKew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?\"},\"description\":\"A1\",\"travelAdvisory\":{\"speedReadingIntervals\":[{\"endPolylinePointIndex\":60,\"speed\":\"NORMAL\"},{\"startPolylinePointIndex\":60,\"endPolylinePointIndex\":70,\"speed\":\"SLOW\"},{\"startPolylinePointIndex\":70,\"endPolylinePointIndex\":75,\"speed\":\"TRAFFIC_JAM\"},{\"startPolylinePointIndex\":75,\"endPolylinePointIndex\":100,\"speed\":\"NORMAL\"}]}},{\"legs\":[{\"steps\":[{\"distanceMeters\":110000,\"staticDuration\":\"3900s\"}]}],\"distanceMeters\":110000,\"duration\":\"3840s\",\"staticDuration\":\"3900s\",\"polyline\":{\"encodedPolyline\":\"_kwwG_seKew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?\"},\"description\":\"D2 et D3\",\"warnings\":[\"Route à péage.\"]}],\"geocodingResults\":{\"origin\":{\"geocoderStatus\":{},\"type\":[\"locality\",\"political\"],\"placeId\":\"place-from\"},\"destination\":{\"geocoderStatus\":{},\"type\":[\"locality\",\"political\"],\"placeId\":\"place-to\"}}}"
+   }
+  },
+  {
+   "name": "short steps",
+   "response": {
+    "status": 200,
+    "headers": [],
+    "url": "",
+    "body": "{\"routes\":[{\"legs\":[{\"steps\":[{\"distanceMeters\":60,\"staticDuration\":\"1s\"},{\"distanceMeters\":40,\"staticDuration\":\"0s\"},{\"distanceMeters\":30,\"staticDuration\":\"1s\"},{\"distanceMeters\":19800,\"staticDuration\":\"660s\"},{\"distanceMeters\":70,\"staticDuration\":\"1s\"}]}],\"distanceMeters\":20000,\"duration\":\"663s\",\"staticDuration\":\"663s\",\"polyline\":{\"encodedPolyline\":\"_kwwG_seKew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?\"},\"description\":\"A4\"}]}"
+   }
+  },
+  {
+   "name": "no live traffic",
+   "response": {
+    "status": 200,
+    "headers": [],
+    "url": "",
+    "body": "{\"routes\":[{\"legs\":[{\"steps\":[{\"distanceMeters\":110000,\"staticDuration\":\"3900s\"}]}],\"distanceMeters\":110000,\"duration\":\"3900s\",\"staticDuration\":\"3900s\",\"polyline\":{\"encodedPolyline\":\"_kwwG_seKew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?\"},\"description\":\"D2 et D3\",\"warnings\":[\"Route à péage.\"]}],\"fallbackInfo\":{\"routingMode\":\"FALLBACK_TRAFFIC_UNAWARE\",\"reason\":\"SERVER_ERROR\"}}"
+   }
+  },
+  {
+   "name": "faster live traffic",
+   "response": {
+    "status": 200,
+    "headers": [],
+    "url": "",
+    "body": "{\"routes\":[{\"legs\":[{\"steps\":[{\"distanceMeters\":110000,\"staticDuration\":\"3900s\"}]}],\"distanceMeters\":110000,\"duration\":\"3840s\",\"staticDuration\":\"3900s\",\"polyline\":{\"encodedPolyline\":\"_kwwG_seKew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?\"},\"description\":\"D2 et D3\",\"warnings\":[\"Route à péage.\"]}],\"fallbackInfo\":{\"routingMode\":\"FALLBACK_TRAFFIC_AWARE\",\"reason\":\"LATENCY_EXCEEDED\"}}"
+   }
+  },
+  {
+   "name": "guessed place",
+   "response": {
+    "status": 200,
+    "headers": [],
+    "url": "",
+    "body": "{\"routes\":[{\"legs\":[{\"steps\":[{\"distanceMeters\":110000,\"staticDuration\":\"3900s\"}]}],\"distanceMeters\":110000,\"duration\":\"3840s\",\"staticDuration\":\"3900s\",\"polyline\":{\"encodedPolyline\":\"_kwwG_seKew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?\"},\"description\":\"D2 et D3\",\"warnings\":[\"Route à péage.\"]}],\"geocodingResults\":{\"origin\":{\"geocoderStatus\":{},\"type\":[\"locality\",\"political\"],\"placeId\":\"place-from\"},\"destination\":{\"geocoderStatus\":{},\"type\":[\"locality\",\"political\"],\"placeId\":\"place-to\",\"partialMatch\":true}}}"
+   }
+  },
+  {
+   "name": "no route",
+   "response": {
+    "status": 200,
+    "headers": [],
+    "url": "",
+    "body": "{}"
+   }
+  },
+  {
+   "name": "one broken route",
+   "response": {
+    "status": 200,
+    "headers": [],
+    "url": "",
+    "body": "{\"routes\":[{\"legs\":[{\"steps\":[{\"distanceMeters\":500,\"staticDuration\":\"60s\"},{\"distanceMeters\":89500,\"staticDuration\":\"2700s\"},{\"distanceMeters\":10000,\"staticDuration\":\"600s\"},{\"staticDuration\":\"0s\"}]}],\"distanceMeters\":100000,\"duration\":\"4260s\",\"staticDuration\":\"3360s\",\"polyline\":{\"encodedPolyline\":\"_p~iF\"},\"description\":\"A1\",\"travelAdvisory\":{\"speedReadingIntervals\":[{\"endPolylinePointIndex\":60,\"speed\":\"NORMAL\"},{\"startPolylinePointIndex\":60,\"endPolylinePointIndex\":70,\"speed\":\"SLOW\"},{\"startPolylinePointIndex\":70,\"endPolylinePointIndex\":75,\"speed\":\"TRAFFIC_JAM\"},{\"startPolylinePointIndex\":75,\"endPolylinePointIndex\":100,\"speed\":\"NORMAL\"}]}},{\"legs\":[{\"steps\":[{\"distanceMeters\":110000,\"staticDuration\":\"3900s\"}]}],\"distanceMeters\":110000,\"duration\":\"3840s\",\"staticDuration\":\"3900s\",\"polyline\":{\"encodedPolyline\":\"_kwwG_seKew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?gw@?ew@?ew@?\"},\"description\":\"D2 et D3\",\"warnings\":[\"Route à péage.\"]}]}"
+   }
+  },
+  {
+   "name": "only a broken route",
+   "response": {
+    "status": 200,
+    "headers": [],
+    "url": "",
+    "body": "{\"routes\":[{\"legs\":[{\"steps\":[{\"distanceMeters\":500,\"staticDuration\":\"60s\"},{\"distanceMeters\":89500,\"staticDuration\":\"2700s\"},{\"distanceMeters\":10000,\"staticDuration\":\"600s\"},{\"staticDuration\":\"0s\"}]}],\"distanceMeters\":100000,\"duration\":\"4260s\",\"staticDuration\":\"3360s\",\"polyline\":{},\"description\":\"A1\",\"travelAdvisory\":{\"speedReadingIntervals\":[{\"endPolylinePointIndex\":60,\"speed\":\"NORMAL\"},{\"startPolylinePointIndex\":60,\"endPolylinePointIndex\":70,\"speed\":\"SLOW\"},{\"startPolylinePointIndex\":70,\"endPolylinePointIndex\":75,\"speed\":\"TRAFFIC_JAM\"},{\"startPolylinePointIndex\":75,\"endPolylinePointIndex\":100,\"speed\":\"NORMAL\"}]}}]}"
+   }
+  },
+  {
+   "name": "wrong key",
+   "response": {
+    "status": 400,
+    "headers": [],
+    "url": "",
+    "body": "{\"error\":{\"code\":400,\"message\":\"synthetic\",\"status\":\"INVALID_ARGUMENT\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"API_KEY_INVALID\",\"domain\":\"googleapis.com\"}]}}"
+   }
+  },
+  {
+   "name": "another app's key",
+   "response": {
+    "status": 403,
+    "headers": [],
+    "url": "",
+    "body": "{\"error\":{\"code\":403,\"message\":\"synthetic\",\"status\":\"PERMISSION_DENIED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"API_KEY_IOS_APP_BLOCKED\",\"domain\":\"googleapis.com\"}]}}"
+   }
+  },
+  {
+   "name": "key for another service",
+   "response": {
+    "status": 403,
+    "headers": [],
+    "url": "",
+    "body": "{\"error\":{\"code\":403,\"message\":\"synthetic\",\"status\":\"PERMISSION_DENIED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"API_KEY_SERVICE_BLOCKED\",\"domain\":\"googleapis.com\"}]}}"
+   }
+  },
+  {
+   "name": "service off",
+   "response": {
+    "status": 403,
+    "headers": [],
+    "url": "",
+    "body": "{\"error\":{\"code\":403,\"message\":\"synthetic\",\"status\":\"PERMISSION_DENIED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"SERVICE_DISABLED\",\"domain\":\"googleapis.com\"}]}}"
+   }
+  },
+  {
+   "name": "no billing",
+   "response": {
+    "status": 403,
+    "headers": [],
+    "url": "",
+    "body": "{\"error\":{\"code\":403,\"message\":\"synthetic\",\"status\":\"PERMISSION_DENIED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"BILLING_DISABLED\",\"domain\":\"googleapis.com\"}]}}"
+   }
+  },
+  {
+   "name": "quota used up",
+   "response": {
+    "status": 429,
+    "headers": [],
+    "url": "",
+    "body": "{\"error\":{\"code\":429,\"message\":\"synthetic\",\"status\":\"RESOURCE_EXHAUSTED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"RATE_LIMIT_EXCEEDED\",\"domain\":\"googleapis.com\"}]}}"
+   }
+  },
+  {
+   "name": "unknown refusal",
+   "response": {
+    "status": 403,
+    "headers": [],
+    "url": "",
+    "body": "{\"error\":{\"code\":403,\"message\":\"synthetic\",\"status\":\"PERMISSION_DENIED\"}}"
+   }
+  },
+  {
+   "name": "not json",
+   "response": {
+    "status": 503,
+    "headers": [],
+    "url": "",
+    "body": "<html>"
+   }
+  }
+ ]
+}

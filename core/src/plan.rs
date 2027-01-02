@@ -7,7 +7,7 @@
 use crate::bluelink::spa::Charge;
 use crate::car::{battery_limit_kw, charge_minutes, Car, USABLE_KWH};
 use crate::charger::{along, Charger, Near};
-use crate::route::{Route, RouteError, Section};
+use crate::route::{Alternative, Route, RouteError, Section};
 
 /// What the driver wants to keep.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -72,6 +72,36 @@ pub enum PlanError {
     OutOfReach {
         reached_m: f64,
     },
+}
+
+/// One alternative, planned.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choice {
+    /// Index in the list it came from.
+    pub alternative: usize,
+    pub found: Result<Plan, PlanError>,
+}
+
+/// Plans every alternative: the earliest arrival first, charging included,
+/// then those the car cannot drive.
+pub fn compare(
+    alternatives: &[Alternative],
+    charge: Charge,
+    car: Car,
+    chargers: &[Charger],
+    wishes: Wishes,
+) -> Vec<Choice> {
+    let mut choices: Vec<Choice> = alternatives
+        .iter()
+        .enumerate()
+        .map(|(alternative, a)| Choice {
+            alternative,
+            found: plan(&a.route, charge, car, chargers, wishes),
+        })
+        .collect();
+    let total_s = |c: &Choice| c.found.as_ref().map_or(f64::INFINITY, Plan::total_s);
+    choices.sort_by(|a, b| total_s(a).total_cmp(&total_s(b)));
+    choices
 }
 
 /// How far from the road a charger may be.
@@ -537,6 +567,39 @@ mod tests {
             go(&r, 80, &[]),
             Err(PlanError::Route(RouteError::BadSection(0)))
         );
+    }
+
+    fn alternative(route: Route) -> Alternative {
+        Alternative {
+            name: String::new(),
+            warnings: Vec::new(),
+            delay_s: 0.0,
+            route,
+        }
+    }
+
+    /// The fastest road loses when it costs a longer charge; a road out of
+    /// reach comes last, whatever its time.
+    #[test]
+    fn alternatives_are_ranked_by_arrival_charging_included() {
+        let fast = road(&[(440.0, 130.0)]);
+        let calm = road(&[(400.0, 115.0)]);
+        // Same place, faster still, but through a pass no charge can climb.
+        let mut steep = road(&[(300.0, 130.0)]);
+        steep.sections[0].climb_m = 15_000.0;
+        assert!(fast.duration_s() < calm.duration_s());
+        let list = [steep, fast, calm].map(alternative);
+        let chargers = [charger(150.0, 100.0, 50.0), charger(200.0, 100.0, 50.0)];
+        let wishes = Wishes::default();
+        let got = compare(&list, soc(90), Car::default(), &chargers, wishes);
+        let order: Vec<usize> = got.iter().map(|c| c.alternative).collect();
+        assert_eq!(order, [2, 1, 0], "{got:?}");
+        assert!(matches!(got[2].found, Err(PlanError::OutOfReach { .. })));
+        for c in &got {
+            let alone = go(&list[c.alternative].route, 90, &chargers);
+            assert_eq!(c.found, alone);
+        }
+        assert!(compare(&[], soc(90), Car::default(), &chargers, wishes).is_empty());
     }
 
     // ---- Independent check: a plain simulation and an exhaustive search.

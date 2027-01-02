@@ -2,11 +2,12 @@
 //! format of `fixtures/trips/`. One is built in, until a provider gives routes.
 
 use crate::geo::LatLon;
-use crate::route::{Route, Section};
+use crate::route::{Alternative, Answer, Route, Section};
 use serde::Deserialize;
 
-/// Not recorded: a mild winter day.
-const TEMP_C: f64 = 10.0;
+/// A mild winter day: neither recorded here nor known for a route of Google's,
+/// until a weather source is chosen.
+pub const TEMP_C: f64 = 10.0;
 
 #[derive(Deserialize)]
 struct Trip {
@@ -42,10 +43,20 @@ pub fn parse(text: &str) -> Option<Route> {
     })
 }
 
-/// Paris to Marseille.
-pub fn built_in() -> Route {
-    parse(include_str!("../../fixtures/trips/paris-marseille.json"))
-        .expect("checked by a test of this module")
+/// Paris to Marseille, to plan something before the user has a Google key.
+pub fn built_in() -> Answer {
+    let route = parse(include_str!("../../fixtures/trips/paris-marseille.json"))
+        .expect("checked by a test of this module");
+    Answer {
+        alternatives: vec![Alternative {
+            name: "Paris to Marseille".into(),
+            warnings: Vec::new(),
+            delay_s: 0.0,
+            route,
+        }],
+        live: false,
+        guessed_place: false,
+    }
 }
 
 #[cfg(test)]
@@ -54,7 +65,9 @@ mod tests {
 
     #[test]
     fn the_built_in_trip_is_a_sound_route() {
-        let r = built_in();
+        let answer = built_in();
+        assert!(!answer.live);
+        let r = &answer.alternatives[0].route;
         assert_eq!(r.check(), Ok(()));
         assert!((r.length_m() - 775e3).abs() < 2e3, "{}", r.length_m());
         assert!((r.duration_s() / 3600.0 - 8.2).abs() < 0.2);

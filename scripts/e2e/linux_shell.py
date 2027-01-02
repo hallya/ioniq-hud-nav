@@ -11,9 +11,11 @@ Runs these scenarios and exits non-zero on any mismatch:
   send         test destination: all ok
   follow-all   self-test: following the sign-in 302 must fail as http200
   no-cookies   self-test: dropping cookies must be caught by the mock
-  plan         built-in route, from the charge of `check`, on four chargers:
+  plan         built-in route, from the charge of `check`, on four chargers
+  google       two ways from Google, asked and compared on the same chargers:
                the exact text the Diagnostic screen shows
-  plan-real    the same on this week's file, the one the app bundles
+  google-key   self-test: a refused key has its code on the status line
+  google-real  the two ways on this week's charger file, the one the app bundles
   no-chargers  self-test: a cut or missing charger file is refused
 
     python3 scripts/e2e/linux_shell.py --bindings build/e2e/py \
@@ -34,7 +36,7 @@ import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mock_bluelink import EMAIL, PASSWORD, PIN  # noqa: E402
+from mock_bluelink import BUNDLE_ID, EMAIL, GOOGLE_KEY, PASSWORD, PIN, TRIP  # noqa: E402
 
 REDIRECTS = {301, 302, 303, 307, 308}
 
@@ -190,12 +192,37 @@ CHARGERS = """\
 """
 PLAN = """\
 Leave at 80 % (read 12 min ago)
+Assumed: 10 °C, no wind, no slope
+No live traffic in these times
+
+1. Paris to Marseille
+Arrive ARRIVAL with 10 %
+775 km · 8 h 13 min driving + 29 min stopped
 km 294 · Aire de La Forêt
 \u200320 → 65 % in 10 min, 300 kW
 km 537 · Aire du Bornaron
-\u200316 → 57 % in 9 min, 400 kW
-Arrive at 10 %
-775 km · 8 h 13 min driving + 29 min stopped"""
+\u200316 → 57 % in 9 min, 400 kW"""
+# The jam makes Google's first choice the second; slower, it also needs less.
+GOOGLE = """\
+Leave at 80 % (read 12 min ago)
+Assumed: 10 °C, no wind, no slope
+
+1. A77 et A7
+Cet itinéraire comporte des péages.
+Arrive ARRIVAL with 10 %
+775 km · 8 h 27 min driving + 27 min stopped
+km 294 · Aire de La Forêt
+\u200322 → 63 % in 10 min, 300 kW
+km 537 · Aire du Bornaron
+\u200316 → 55 % in 9 min, 400 kW
+
+2. A6 et A7
+Arrive ARRIVAL with 10 %, 27 min later
+775 km · 8 h 53 min driving (40 min of traffic) + 28 min stopped
+km 294 · Aire de La Forêt
+\u200320 → 64 % in 10 min, 300 kW
+km 537 · Aire du Bornaron
+\u200316 → 57 % in 9 min, 400 kW"""
 
 
 def charger_file(body):
@@ -203,46 +230,92 @@ def charger_file(body):
     return f"hudnav-chargers 1\nbuilt 2027-01-02\ncredit e2e\nsha256 {seal}\n{body}".encode()
 
 
-def plan_scenarios(ffi, charge, real):
-    """What DiagnosticModel.plan() does, with the charge the run gave."""
-    def planned(file):
-        planner = ffi.Planner(file)
-        start = time.perf_counter()
-        report = planner.plan(ffi.built_in_route(), charge, int(time.time() * 1000))
-        return planner, report, f"{(time.perf_counter() - start) * 1000:.0f} ms (not optimized)"
+def clock(text, now, offset_s):
+    """Checks each arrival against the durations shown next to it, and puts
+    ARRIVAL in its place."""
+    problems = []
+    found = re.findall(r"^Arrive (?:tomorrow )?at (\d\d):(\d\d) .*\n.* · (\d+) h (\d+) min driving.* \+ (\d+) min stopped$",
+                       text, re.M)
+    for h, m, dh, dm, stopped in found:
+        want = (now + offset_s) / 60 + int(dh) * 60 + int(dm) + int(stopped)
+        off = (int(h) * 60 + int(m) - want) % 1440
+        if min(off, 1440 - off) > 2:
+            problems.append(f"{h}:{m} is not {dh} h {dm} + {stopped} min from now")
+    if not found:
+        problems.append("no arrival shown")
+    return re.sub(r"Arrive (tomorrow )?at \d\d:\d\d", "Arrive ARRIVAL", text), problems
 
-    def refused(file):
+
+def plan_scenarios(ffi, charge, real, constants, mock):
+    """What DiagnosticModel.plan() does, with the charge the run gave."""
+    offset_s = 3600
+    # A whole minute, 12 min after the car reported its charge: a difference
+    # between two arrivals then never depends on the second of the test.
+    now = (charge.read_at_s + 12 * 60 + 59) // 60 * 60
+
+    def compared(planner, routes, want):
+        start = time.perf_counter()
+        report = planner.compare(routes, charge, now * 1000, offset_s)
+        took = f"{(time.perf_counter() - start) * 1000:.0f} ms (not optimized)"
+        text, problems = clock(report.text, now, offset_s)
+        if want is not None and text != want:
+            problems.append(f"text:\n{text}")
+        return report, problems, took
+
+    def google(key):
+        query = ffi.GoogleQuery(_from=TRIP[0], to=TRIP[1], key=key, bundle_id=BUNDLE_ID,
+                                language="fr", region="FR")
+        return ffi.Routes.from_google(ffi.RunInput.RECEIVED(
+            Shell(ffi).perform(ffi.google_request(constants, query))))
+
+    def refused(make):
         try:
-            ffi.Planner(file)
+            make()
         except ffi.BridgeError.Invalid as e:
             return e.code
         return "accepted"
 
-    planner, report, took = planned(charger_file(CHARGERS))
-    problems = [f"text {report.text!r}"] if report.text != PLAN else []
-    stops = report.plan.stops if report.plan else []
+    planner = ffi.Planner(charger_file(CHARGERS))
+    built_in = ffi.Routes.built_in()
+    report, problems, took = compared(planner, built_in, PLAN)
+    stops = report.choices[0].plan.stops if report.choices[0].plan else []
     if [(s.name, s.lat, s.lon) for s in stops] != [
         ("Aire de La Forêt", 47.10525, 4.71413), ("Aire du Bornaron", 45.15471, 4.88751)]:
         problems.append(f"stops {stops}")
-    if "OpenStreetMap" not in ffi.built_in_route().provider():
+    if "OpenStreetMap" not in built_in.provider():
         problems.append("the route has no credit")
     results = [verdict("plan", problems, took)]
 
-    planner, report, took = planned(real)
-    lines = report.text.split("\n")
-    problems = []
+    mock_call(mock, "/__reset", "POST")
+    routes = google(GOOGLE_KEY)
+    report, problems, took = compared(planner, routes, GOOGLE)
+    checks = mock_call(mock, "/__checks")
+    problems += checks["failures"]
+    if checks["calls"] != ["POST /directions/v2:computeRoutes"]:
+        problems.append(f"calls {checks['calls']}")
+    if routes.provider() != "Google Maps":
+        problems.append(f"credit {routes.provider()!r}")
+    results.append(verdict("google", problems, took))
+
+    code = refused(lambda: google("another key"))
+    line = ffi.empty_report()
+    line.route = ffi.CheckState.KO(code)
+    shown = ffi.diagnostic_line(line)
+    results.append(verdict("google-key", [] if "· route ko:keyapp ·" in shown else [code], shown))
+
+    planner = ffi.Planner(real)
+    report, problems, took = compared(planner, routes, None)
     if not re.fullmatch(r"\d{4}-\d\d-\d\d", planner.chargers_built()):
         problems.append(f"built {planner.chargers_built()!r}")
     if "© OpenStreetMap contributors" not in planner.chargers_credit():
         problems.append(f"credit {planner.chargers_credit()!r}")
     # The chargers change every week; 80 % and 775 km take one stop at least.
-    if not (lines[0] == PLAN.split("\n")[0] and report.plan and report.plan.stops
-            and len(lines) == 3 + 2 * len(report.plan.stops)):
+    if len(report.choices) != 2 or not all(c.plan and c.plan.stops for c in report.choices):
         problems.append(f"text {report.text!r}")
-    results.append(verdict("plan-real", problems, f"{planner.chargers_built()}, {took}"))
-    print("\n".join("    " + line for line in lines))
+    results.append(verdict("google-real", problems, f"{planner.chargers_built()}, {took}"))
+    print("\n".join("    " + line for line in report.text.split("\n")))
 
-    codes = [refused(b""), refused(real[:len(real) // 2])]
+    codes = [refused(lambda: ffi.Planner(f)) for f in (b"", real[:len(real) // 2])]
     problems = [] if codes == ["chargers-format", "chargers-damaged"] else [f"codes {codes}"]
     results.append(verdict("no-chargers", problems, " · ".join(codes)))
     return results
@@ -275,7 +348,7 @@ def main():
     if charge is None:
         print("e2e plan        FAILED  no charge to plan from")
         sys.exit(1)
-    results += plan_scenarios(ffi, charge, args.chargers.read_bytes())
+    results += plan_scenarios(ffi, charge, args.chargers.read_bytes(), constants, args.mock)
     sys.exit(0 if all(results) else 1)
 
 
