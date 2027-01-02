@@ -6,21 +6,9 @@
 use hudnav_core::bluelink::spa::Charge;
 use hudnav_core::car::Car;
 use hudnav_core::charger::{load, Access};
-use hudnav_core::geo::LatLon;
 use hudnav_core::plan::{plan, Wishes};
-use hudnav_core::route::{Route, Section};
-use serde::Deserialize;
+use hudnav_core::trip;
 use std::time::Instant;
-
-/// A real road between two city centres, without traffic.
-#[derive(Deserialize)]
-struct Trip {
-    provider: String,
-    /// Latitude and longitude in 1/100,000 of a degree.
-    points: Vec<(i32, i32)>,
-    /// Metres and seconds.
-    sections: Vec<(f64, f64)>,
-}
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -44,27 +32,7 @@ fn main() {
     assert!(!files.is_empty(), "no trip in {trips}");
     for file in files {
         let text = std::fs::read_to_string(&file).expect("trip");
-        let trip: Trip = serde_json::from_str(&text).expect("trip format");
-        let route = Route {
-            provider: trip.provider,
-            geometry: trip
-                .points
-                .iter()
-                .map(|p| LatLon::new(f64::from(p.0) / 1e5, f64::from(p.1) / 1e5))
-                .collect(),
-            sections: trip
-                .sections
-                .iter()
-                .map(|&(length_m, duration_s)| Section {
-                    length_m,
-                    duration_s,
-                    climb_m: 0.0,
-                    drop_m: 0.0,
-                    temp_c: 10.0,
-                    headwind_kmh: 0.0,
-                })
-                .collect(),
-        };
+        let route = trip::parse(&text).expect("trip format");
         let charge = Charge {
             soc: 90,
             read_at_s: None,

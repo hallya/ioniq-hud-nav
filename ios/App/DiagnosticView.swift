@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// Step 1 screen: Bluelink account, the two test runs, and the one line the
-/// user copies back into the chat.
+/// Bluelink account, the two test runs, a plan from the car's charge, and the
+/// one line the user copies back into the chat.
 struct DiagnosticView: View {
     @StateObject private var model = DiagnosticModel()
     @State private var copied = false
@@ -77,12 +77,29 @@ struct DiagnosticView: View {
                 }
                 .disabled(model.running)
 
+                Section("Plan") {
+                    Button("Plan Paris to Marseille") {
+                        copied = false
+                        Task { await model.plan() }
+                    }
+                    .accessibilityIdentifier("planButton")
+                    if let text = model.planText {
+                        Text(text)
+                            .textSelection(.enabled)
+                            .accessibilityIdentifier("planText")
+                    }
+                    Text(model.planSources).font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("planSources")
+                }
+                .disabled(model.running)
+
                 Section("Core") {
                     LabeledContent("Rust core", value: coreVersion())
                     LabeledContent("Paris to Lyon", value: parisLyonKm())
                 }
             }
             .navigationTitle("Diagnostic")
+            .task { await model.loadSources() }
             .toolbar {
                 // The number pad has no return key: this closes the keyboard.
                 ToolbarItemGroup(placement: .keyboard) {
@@ -107,8 +124,10 @@ struct DiagnosticView: View {
 
 @MainActor
 final class DiagnosticModel: ObservableObject {
-    @Published var line = diagnosticLine(auth: .pending, vehicle: .pending, soc: nil, socAgeMin: nil, send: .pending, planMs: nil)
+    @Published private var report = emptyReport()
     @Published var note: String?
+    @Published var planText: String?
+    @Published var planSources = "Reading the charger file."
     @Published var running = false
     @Published var repairOffered = false
 
@@ -119,6 +138,10 @@ final class DiagnosticModel: ObservableObject {
     @Published var pinSaved = Keychain.read(Keychain.pin) != nil
 
     private var lastSend = true
+    /// From the last run.
+    private var charge: Charge?
+
+    var line: String { diagnosticLine(report: report) }
 
     func saveCredentials() {
         var ok = Keychain.save(email.trimmingCharacters(in: .whitespaces), for: Keychain.email)
@@ -151,9 +174,27 @@ final class DiagnosticModel: ObservableObject {
             destination: send ? [testDestination()] : []
         )
         running = false
-        line = outcome.line
+        report = outcome.report
+        charge = outcome.charge
+        planText = nil
         repairOffered = outcome.repairSignature
         note = outcome.allOk ? "All ok." : nil
+    }
+
+    func loadSources() async {
+        planSources = await RoutePlanner.sources()
+    }
+
+    func plan() async {
+        guard let charge else {
+            planText = "Check the connection first: a plan starts from the car's charge."
+            return
+        }
+        running = true
+        let outcome = await RoutePlanner.plan(from: charge)
+        running = false
+        planText = outcome.text
+        report.planMs = outcome.ms
     }
 
     func repairAndRetry() async {

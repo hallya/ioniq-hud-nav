@@ -56,6 +56,18 @@ pub enum LoadError {
     BadLine(usize),
 }
 
+impl LoadError {
+    /// Short code for the Diagnostic screen.
+    pub fn code(&self) -> String {
+        match self {
+            LoadError::NotChargers => "chargers-format".into(),
+            LoadError::Damaged => "chargers-damaged".into(),
+            LoadError::Empty => "chargers-empty".into(),
+            LoadError::BadLine(line) => format!("chargers-line{line}"),
+        }
+    }
+}
+
 const FIRST_LINE: &[u8] = b"hudnav-chargers 1\n";
 
 /// Checks the whole file first: it travels from CI to the phone.
@@ -301,6 +313,15 @@ pub mod tests {
             let file = with_body(|body| bad.to_owned() + body);
             assert_eq!(load(&file), Err(LoadError::BadLine(7)), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_refused_file_has_a_short_code() {
+        let code = |file: &[u8]| load(file).expect_err("refused").code();
+        assert_eq!(code(b""), "chargers-format");
+        assert_eq!(code(&SAMPLE[..200]), "chargers-damaged");
+        assert_eq!(code(&with_body(|_| String::new())), "chargers-empty");
+        assert_eq!(code(&with_body(|b| format!("x\n{b}"))), "chargers-line7");
     }
 
     #[test]

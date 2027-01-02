@@ -11,7 +11,7 @@ final class DiagnosticUITests: XCTestCase {
         app.launch()
     }
 
-    func testCheckConnectionThenSendTestDestination() throws {
+    func testCheckConnectionThenSendThenPlan() throws {
         let line = app.staticTexts["statusLine"]
         XCTAssertTrue(line.waitForExistence(timeout: 20), "the Diagnostic screen did not appear")
         XCTAssertTrue(line.label.contains("auth -"), "fresh line: \(line.label)")
@@ -29,6 +29,33 @@ final class DiagnosticUITests: XCTestCase {
         tap(app.buttons["sendButton"])
         wait(for: line, toContain: "auth ok · veh ok · soc 80 (12 min) · send ok")
         XCTAssertTrue(app.staticTexts["All ok."].exists)
+
+        scroll(to: app.buttons["planButton"])
+        tap(app.buttons["planButton"])
+        let plan = app.staticTexts["planText"]
+        scroll(to: plan)
+        // The bundled chargers change every week, so their names are not
+        // checked here: scripts/e2e-linux.sh does, on a file of its own.
+        let shown = #"^Leave at 80 % \(read 1\d min ago\)\nkm \d+ · .+\n\s*\d+ → \d+ % in \d+ min, \d+ kW\n(.+\n)*Arrive at \d+ %\n775 km · "#
+        XCTAssertNotNil(plan.label.range(of: shown, options: .regularExpression), "plan: \(plan.label)")
+        let sources = app.staticTexts["planSources"]
+        scroll(to: sources)
+        let credit = #"Chargers of \d{4}-\d\d-\d\d: .*© OpenStreetMap contributors"#
+        XCTAssertNotNil(sources.label.range(of: credit, options: .regularExpression), "sources: \(sources.label)")
+
+        scroll(to: line, down: false)
+        XCTAssertNotNil(
+            line.label.range(of: #"send ok · plan \d+ ms$"#, options: .regularExpression),
+            "line after the plan: \(line.label)"
+        )
+    }
+
+    func testAPlanNeedsACharge() throws {
+        scroll(to: app.buttons["planButton"])
+        tap(app.buttons["planButton"])
+        let plan = app.staticTexts["planText"]
+        scroll(to: plan)
+        XCTAssertTrue(plan.label.hasPrefix("Check the connection first"), "plan: \(plan.label)")
     }
 
     /// The keyboard of the previous field can cover the next one: close it
@@ -58,6 +85,16 @@ final class DiagnosticUITests: XCTestCase {
             swipes += 1
         }
         element.tap()
+    }
+
+    /// A row exists only near the visible part of the list.
+    private func scroll(to element: XCUIElement, down: Bool = true) {
+        var swipes = 0
+        while !element.waitForExistence(timeout: 2) && swipes < 5 {
+            if down { app.swipeUp() } else { app.swipeDown() }
+            swipes += 1
+        }
+        XCTAssertTrue(element.exists, "\(element) is not in the list")
     }
 
     private func wait(for element: XCUIElement, toContain text: String) {

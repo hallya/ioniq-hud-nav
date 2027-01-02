@@ -73,6 +73,9 @@ bluelink_constants() {
 stage "Bluelink constants"
 run bluelink_constants
 
+stage "Charger file"
+run scripts/fetch-chargers.sh "$GEN/chargers.txt"
+
 stage "Xcode project"
 command -v xcodegen >/dev/null || run brew install xcodegen
 run xcodegen generate --spec ios/project.yml --project ios
@@ -92,7 +95,9 @@ run xcodebuild -project ios/HudNav.xcodeproj -scheme HudNav -configuration Relea
   -destination generic/platform=iOS -derivedDataPath build/xcode \
   -allowProvisioningUpdates DEVELOPMENT_TEAM="$TEAM_ID"
 APP="build/xcode/Build/Products/Release-iphoneos/HudNav.app"
-[[ -s "$APP/bluelink_constants.json" ]] || { echo "bluelink_constants.json is missing from $APP"; exit 1; }
+for f in bluelink_constants.json chargers.txt; do
+  cmp -s "$GEN/$f" "$APP/$f" || { echo "$f is missing from $APP, or not the one just made"; exit 1; }
+done
 # The Rust core must be inside the app binary: a reference to libhudnav_ffi.dylib
 # means dyld looks for it on the iPhone, fails, and the app closes at launch.
 if otool -L "$APP/HudNav" | grep -q "libhudnav_ffi"; then

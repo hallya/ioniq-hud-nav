@@ -12,6 +12,16 @@ pub enum CheckState {
     Ko { reason: String },
 }
 
+impl From<diag::Check> for CheckState {
+    fn from(c: diag::Check) -> Self {
+        match c {
+            diag::Check::Pending => CheckState::Pending,
+            diag::Check::Ok => CheckState::Ok,
+            diag::Check::Ko(reason) => CheckState::Ko { reason },
+        }
+    }
+}
+
 impl From<CheckState> for diag::Check {
     fn from(c: CheckState) -> Self {
         match c {
@@ -27,22 +37,46 @@ pub fn core_version() -> String {
     hudnav_core::VERSION.to_string()
 }
 
+/// What the last run and the last plan gave.
+#[derive(uniffi::Record)]
+pub struct Report {
+    pub auth: CheckState,
+    pub vehicle: CheckState,
+    pub soc: Option<u8>,
+    pub soc_age_min: Option<u32>,
+    pub send: CheckState,
+    /// Measured by the shell: the core has no clock.
+    pub plan_ms: Option<u32>,
+}
+
+impl From<diag::Report> for Report {
+    fn from(r: diag::Report) -> Self {
+        Self {
+            auth: r.auth.into(),
+            vehicle: r.vehicle.into(),
+            soc: r.soc,
+            soc_age_min: r.soc_age_min,
+            send: r.send.into(),
+            plan_ms: r.plan_ms,
+        }
+    }
+}
+
+/// Before any run.
 #[uniffi::export]
-pub fn diagnostic_line(
-    auth: CheckState,
-    vehicle: CheckState,
-    soc: Option<u8>,
-    soc_age_min: Option<u32>,
-    send: CheckState,
-    plan_ms: Option<u32>,
-) -> String {
+pub fn empty_report() -> Report {
+    diag::Report::default().into()
+}
+
+#[uniffi::export]
+pub fn diagnostic_line(report: Report) -> String {
     diag::Report {
-        auth: auth.into(),
-        vehicle: vehicle.into(),
-        soc,
-        soc_age_min,
-        send: send.into(),
-        plan_ms,
+        auth: report.auth.into(),
+        vehicle: report.vehicle.into(),
+        soc: report.soc,
+        soc_age_min: report.soc_age_min,
+        send: report.send.into(),
+        plan_ms: report.plan_ms,
     }
     .line()
 }
@@ -111,10 +145,20 @@ pub enum RunStep {
         public_key_der: Vec<u8>,
     },
     Done {
-        line: String,
+        report: Report,
         all_ok: bool,
         repair_signature: bool,
+        /// What a plan starts from, if the car's charge was read.
+        charge: Option<Charge>,
     },
+}
+
+/// State of charge in percent, and when the car reported it (Unix seconds):
+/// Hyundai serves a cached value.
+#[derive(uniffi::Record)]
+pub struct Charge {
+    pub soc: u8,
+    pub read_at_s: Option<u64>,
 }
 
 #[derive(uniffi::Enum)]
@@ -247,9 +291,13 @@ fn step(effect: run::Effect) -> RunStep {
             RunStep::EncryptPassword { public_key_der }
         }
         run::Effect::Done(o) => RunStep::Done {
-            line: o.report.line(),
             all_ok: o.report.all_ok(),
+            report: o.report.into(),
             repair_signature: o.repair_signature,
+            charge: o.charge.map(|c| Charge {
+                soc: c.soc,
+                read_at_s: c.read_at_s,
+            }),
         },
     }
 }
@@ -274,5 +322,122 @@ pub fn test_destination() -> Destination {
         name: "Tour Eiffel".into(),
         addr: "Champ de Mars, 5 Avenue Anatole France, Paris".into(),
         zip: "75007".into(),
+    }
+}
+
+// ---- Plan ---------------------------------------------------------------
+
+use hudnav_core::{car::Car, charger, plan, route, trip};
+
+/// A route from a provider; it stays on the Rust side.
+#[derive(uniffi::Object)]
+pub struct Route {
+    inner: route::Route,
+}
+
+#[uniffi::export]
+impl Route {
+    /// To show next to the route, as providers require.
+    pub fn provider(&self) -> String {
+        self.inner.provider.clone()
+    }
+}
+
+/// Paris to Marseille without traffic, until Google gives routes (step 3).
+#[uniffi::export]
+pub fn built_in_route() -> Arc<Route> {
+    Arc::new(Route {
+        inner: trip::built_in(),
+    })
+}
+
+#[derive(uniffi::Record)]
+pub struct Stop {
+    pub name: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub power_kw: f64,
+    /// Distance from departure.
+    pub along_m: f64,
+    pub arrival_soc: f64,
+    pub departure_soc: f64,
+    /// Plugged in.
+    pub charge_s: f64,
+}
+
+#[derive(uniffi::Record)]
+pub struct Plan {
+    pub stops: Vec<Stop>,
+    pub arrival_soc: f64,
+    pub drive_s: f64,
+    /// Charging, and the time lost around it.
+    pub stopped_s: f64,
+}
+
+#[derive(uniffi::Record)]
+pub struct PlanReport {
+    /// For the Diagnostic screen; says why when there is no plan.
+    pub text: String,
+    pub plan: Option<Plan>,
+}
+
+/// The chargers of Europe, loaded once, and the planner that stops at them.
+#[derive(uniffi::Object)]
+pub struct Planner {
+    db: charger::Database,
+}
+
+#[uniffi::export]
+impl Planner {
+    /// `charger_file`: `chargers.txt` from the app bundle, empty if missing.
+    #[uniffi::constructor]
+    pub fn new(charger_file: Vec<u8>) -> Result<Arc<Self>, BridgeError> {
+        let db =
+            charger::load(&charger_file).map_err(|e| BridgeError::Invalid { code: e.code() })?;
+        Ok(Arc::new(Self { db }))
+    }
+
+    /// Day the charger file was built, `YYYY-MM-DD`.
+    pub fn chargers_built(&self) -> String {
+        self.db.built.clone()
+    }
+
+    /// To show in the app, as the sources' licences require.
+    pub fn chargers_credit(&self) -> String {
+        self.db.credit.clone()
+    }
+
+    /// Takes tens of milliseconds: not on the main thread.
+    pub fn plan(&self, route: Arc<Route>, charge: Charge, now_ms: u64) -> PlanReport {
+        let charge = spa::Charge {
+            soc: charge.soc,
+            read_at_s: charge.read_at_s,
+        };
+        let chargers = &self.db.chargers;
+        let (car, wishes) = (Car::default(), plan::Wishes::default());
+        let found = plan::plan(&route.inner, charge, car, chargers, wishes);
+        PlanReport {
+            text: diag::plan_text(&route.inner, charge, now_ms / 1000, &found, chargers),
+            plan: found.ok().map(|p| Plan {
+                stops: p.stops.iter().map(|s| stop(s, chargers)).collect(),
+                arrival_soc: p.arrival_soc,
+                drive_s: p.drive_s,
+                stopped_s: p.stopped_s,
+            }),
+        }
+    }
+}
+
+fn stop(s: &plan::Stop, chargers: &[charger::Charger]) -> Stop {
+    let c = &chargers[s.charger];
+    Stop {
+        name: c.name.clone(),
+        lat: c.at.lat,
+        lon: c.at.lon,
+        power_kw: c.power_kw,
+        along_m: s.along_m,
+        arrival_soc: s.arrival_soc,
+        departure_soc: s.departure_soc,
+        charge_s: s.charge_s,
     }
 }

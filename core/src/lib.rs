@@ -13,6 +13,7 @@ pub mod geo;
 pub mod http;
 pub mod plan;
 pub mod route;
+pub mod trip;
 
 /// Version of the core, shown on the Diagnostic screen.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

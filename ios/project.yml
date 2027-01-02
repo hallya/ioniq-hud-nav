@@ -12,7 +12,7 @@ targets:
     sources:
       - path: App
       - path: Generated
-        includes: ["*.swift", "bluelink_constants.json"]
+        includes: ["*.swift", "bluelink_constants.json", "chargers.txt"]
     info:
       path: Generated/Info.plist
       properties:

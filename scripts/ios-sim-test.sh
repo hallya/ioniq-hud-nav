@@ -3,7 +3,8 @@
 # Builds the core for the Simulator, bundles the mock server's constants,
 # checks the core is linked statically, then runs the UI test: account entry,
 # "Check connection only", "Send test destination", all against
-# scripts/e2e/mock_bluelink.py. From the repo root:
+# scripts/e2e/mock_bluelink.py, then a plan on this week's charger file.
+# From the repo root:
 #   scripts/ios-sim-test.sh
 # Full output goes to build/ios-sim-test.log. The bundled constants point at
 # the mock: scripts/ios-build.sh writes the real ones again before an iPhone build.
@@ -70,6 +71,9 @@ done
 [[ $up == 1 ]] || { { echo "FAILED: mock server did not start"; tail -n 10 "$OUT/mock-sim.log"; } | report; exit 1; }
 echo "ok"
 
+stage "Charger file"
+run scripts/fetch-chargers.sh "$GEN/chargers.txt"
+
 stage "Xcode project"
 command -v xcodegen >/dev/null || run brew install xcodegen
 run xcodegen generate --spec ios/project.yml --project ios
@@ -96,9 +100,11 @@ XCODE=(xcodebuild -project ios/HudNav.xcodeproj -scheme HudNav -configuration De
 stage "Build for testing"
 run "${XCODE[@]}" build-for-testing
 
-stage "Core linked statically"
+stage "Files and static core"
 APP=build/xcode-sim/Build/Products/Debug-iphonesimulator/HudNav.app
-[[ -s "$APP/bluelink_constants.json" ]] || { echo "FAILED: bluelink_constants.json missing from $APP" | report; exit 1; }
+for f in bluelink_constants.json chargers.txt; do
+  cmp -s "$GEN/$f" "$APP/$f" || { echo "FAILED: $f is missing from $APP, or not the one just made" | report; exit 1; }
+done
 if otool -L "$APP/HudNav" | grep -q "libhudnav_ffi"; then
   echo "FAILED: HudNav links libhudnav_ffi.dylib; it would crash at launch" | report
   exit 1

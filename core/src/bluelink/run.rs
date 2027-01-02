@@ -60,6 +60,8 @@ pub enum Input {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome {
     pub report: Report,
+    /// What a plan starts from, if the car's charge was read.
+    pub charge: Option<spa::Charge>,
     /// The fingerprint gate rejected the app constants (`gate9035` or
     /// `gate9036`): offer "Update signature", then a new run.
     pub repair_signature: bool,
@@ -69,6 +71,7 @@ pub struct Run {
     setup: Result<Setup, Error>,
     stage: Stage,
     report: Report,
+    charge: Option<spa::Charge>,
     repair_signature: bool,
 }
 
@@ -131,6 +134,7 @@ impl Run {
             setup: Setup::new(constants_json, override_json, inputs),
             stage: Stage::NotStarted,
             report: Report::default(),
+            charge: None,
             repair_signature: false,
         }
     }
@@ -180,6 +184,7 @@ impl Run {
                         .and_then(|c| c.read_at_s)
                         .map(|at| (now_ms / 1000).saturating_sub(at) / 60)
                         .and_then(|min| u32::try_from(min).ok());
+                    self.charge = charge;
                 }
                 if setup.inputs.destination.is_empty() {
                     return Ok(self.finished());
@@ -292,6 +297,7 @@ impl Run {
         self.stage = Stage::Done;
         Effect::Done(Outcome {
             report: self.report.clone(),
+            charge: self.charge,
             repair_signature: self.repair_signature,
         })
     }
@@ -590,6 +596,7 @@ mod tests {
         run.resume(reply("spa.json", "pin", "control token"), NOW_MS);
         let o = done(run.resume(reply("spa.json", "send_destination", "accepted"), NOW_MS));
         assert_eq!(o.report.soc, None);
+        assert_eq!(o.charge, None);
         assert_eq!(o.report.send, Check::Ok);
     }
 
@@ -622,6 +629,10 @@ mod tests {
         assert_eq!(o.report.auth, Check::Ok);
         assert_eq!(o.report.soc, Some(80));
         assert_eq!(o.report.soc_age_min, Some(12));
+        // What a plan starts from.
+        let charge = o.charge.expect("charge");
+        assert_eq!(charge.soc, 80);
+        assert_eq!((NOW_MS / 1000 - charge.read_at_s.expect("date")) / 60, 12);
         assert_eq!(o.report.send, Check::Pending);
     }
 

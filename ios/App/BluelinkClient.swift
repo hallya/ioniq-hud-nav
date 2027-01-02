@@ -10,9 +10,11 @@ struct Credentials {
 }
 
 struct RunOutcome {
-    let line: String
+    let report: Report
     let allOk: Bool
     let repairSignature: Bool
+    /// What a plan starts from, if the car's charge was read.
+    let charge: Charge?
 }
 
 /// Performs the effects of a core `BluelinkRun`: HTTP, RSA, clock and
@@ -45,8 +47,8 @@ enum BluelinkClient {
             case let .encryptPassword(publicKeyDer):
                 let ciphertext = encrypt(credentials.password, with: publicKeyDer) ?? Data()
                 step = run.resume(input: .encrypted(ciphertext: ciphertext), nowMs: nowMs())
-            case let .done(line, allOk, repairSignature):
-                return RunOutcome(line: line, allOk: allOk, repairSignature: repairSignature)
+            case let .done(report, allOk, repairSignature, charge):
+                return RunOutcome(report: report, allOk: allOk, repairSignature: repairSignature, charge: charge)
             }
         }
     }

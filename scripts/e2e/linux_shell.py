@@ -6,20 +6,27 @@ UniFFI Python bindings: sends each request as given, one cookie store per
 run, follows redirects only when asked, encrypts the password with RSA
 PKCS#1 v1.5 under the key the core hands over. Python 3.9+ stdlib only.
 
-Runs four scenarios and exits non-zero on any mismatch:
+Runs these scenarios and exits non-zero on any mismatch:
   check        connection check: auth, vehicle and charge ok, nothing sent
   send         test destination: all ok
   follow-all   self-test: following the sign-in 302 must fail as http200
   no-cookies   self-test: dropping cookies must be caught by the mock
+  plan         built-in route, from the charge of `check`, on four chargers:
+               the exact text the Diagnostic screen shows
+  plan-real    the same on this week's file, the one the app bundles
+  no-chargers  self-test: a cut or missing charger file is refused
 
     python3 scripts/e2e/linux_shell.py --bindings build/e2e/py \
-        --constants build/e2e/constants.json --mock http://127.0.0.1:8765
+        --constants build/e2e/constants.json --mock http://127.0.0.1:8765 \
+        --chargers build/e2e/chargers.txt
 """
 
 import argparse
+import hashlib
 import http.client
 import json
 import os
+import re
 import secrets
 import sys
 import time
@@ -155,18 +162,90 @@ def scenario(name, shell, constants, mock, destination, want_line, want_calls, w
     done = shell.run(constants, destination)
     checks = mock_call(mock, "/__checks")
     problems = []
-    if want_line not in done.line:
-        problems.append(f"line {done.line!r} lacks {want_line!r}")
+    line = shell.ffi.diagnostic_line(done.report)
+    if want_line not in line:
+        problems.append(f"line {line!r} lacks {want_line!r}")
     if want_calls is not None and checks["calls"] != want_calls:
         problems.append(f"calls {checks['calls']}")
     if want_failure is None and checks["failures"]:
         problems.append(f"mock failures {checks['failures']}")
     if want_failure is not None and not any(want_failure in f for f in checks["failures"]):
         problems.append(f"mock did not report {want_failure!r}: {checks['failures']}")
-    print(f"e2e {name:<11} {'ok' if not problems else 'FAILED'}  {done.line}")
+    return verdict(name, problems, line), done.charge
+
+
+def verdict(name, problems, shown):
+    print(f"e2e {name:<11} {'ok' if not problems else 'FAILED'}  {shown}")
     for p in problems:
         print(f"    {p}")
     return not problems
+
+
+# Beside the A6 and the A7; the strongest is on the other carriageway.
+CHARGERS = """\
+4515471\t488751\t400\tR\tAire du Bornaron
+4710525\t471413\t300\tR\tAire de La Forêt
+4710525\t471413\t400\tL\tOther side
+4750326\t403486\t50\tR\tToo weak
+"""
+PLAN = """\
+Leave at 80 % (read 12 min ago)
+km 294 · Aire de La Forêt
+\u200320 → 65 % in 10 min, 300 kW
+km 537 · Aire du Bornaron
+\u200316 → 57 % in 9 min, 400 kW
+Arrive at 10 %
+775 km · 8 h 13 min driving + 29 min stopped"""
+
+
+def charger_file(body):
+    seal = hashlib.sha256(body.encode()).hexdigest()
+    return f"hudnav-chargers 1\nbuilt 2027-01-02\ncredit e2e\nsha256 {seal}\n{body}".encode()
+
+
+def plan_scenarios(ffi, charge, real):
+    """What DiagnosticModel.plan() does, with the charge the run gave."""
+    def planned(file):
+        planner = ffi.Planner(file)
+        start = time.perf_counter()
+        report = planner.plan(ffi.built_in_route(), charge, int(time.time() * 1000))
+        return planner, report, f"{(time.perf_counter() - start) * 1000:.0f} ms (not optimized)"
+
+    def refused(file):
+        try:
+            ffi.Planner(file)
+        except ffi.BridgeError.Invalid as e:
+            return e.code
+        return "accepted"
+
+    planner, report, took = planned(charger_file(CHARGERS))
+    problems = [f"text {report.text!r}"] if report.text != PLAN else []
+    stops = report.plan.stops if report.plan else []
+    if [(s.name, s.lat, s.lon) for s in stops] != [
+        ("Aire de La Forêt", 47.10525, 4.71413), ("Aire du Bornaron", 45.15471, 4.88751)]:
+        problems.append(f"stops {stops}")
+    if "OpenStreetMap" not in ffi.built_in_route().provider():
+        problems.append("the route has no credit")
+    results = [verdict("plan", problems, took)]
+
+    planner, report, took = planned(real)
+    lines = report.text.split("\n")
+    problems = []
+    if not re.fullmatch(r"\d{4}-\d\d-\d\d", planner.chargers_built()):
+        problems.append(f"built {planner.chargers_built()!r}")
+    if "© OpenStreetMap contributors" not in planner.chargers_credit():
+        problems.append(f"credit {planner.chargers_credit()!r}")
+    # The chargers change every week; 80 % and 775 km take one stop at least.
+    if not (lines[0] == PLAN.split("\n")[0] and report.plan and report.plan.stops
+            and len(lines) == 3 + 2 * len(report.plan.stops)):
+        problems.append(f"text {report.text!r}")
+    results.append(verdict("plan-real", problems, f"{planner.chargers_built()}, {took}"))
+    print("\n".join("    " + line for line in lines))
+
+    codes = [refused(b""), refused(real[:len(real) // 2])]
+    problems = [] if codes == ["chargers-format", "chargers-damaged"] else [f"codes {codes}"]
+    results.append(verdict("no-chargers", problems, " · ".join(codes)))
+    return results
 
 
 def main():
@@ -174,6 +253,7 @@ def main():
     ap.add_argument("--bindings", required=True, type=Path)
     ap.add_argument("--constants", required=True, type=Path)
     ap.add_argument("--mock", default="http://127.0.0.1:8765")
+    ap.add_argument("--chargers", required=True, type=Path)
     args = ap.parse_args()
 
     sys.path.insert(0, str(args.bindings))
@@ -181,9 +261,9 @@ def main():
 
     constants = args.constants.read_text()
     eiffel = [ffi.test_destination()]
-    results = [
-        scenario("check", Shell(ffi), constants, args.mock, [],
-                 "auth ok · veh ok · soc 80 (12 min) · send -", CHAIN),
+    checked, charge = scenario("check", Shell(ffi), constants, args.mock, [],
+                               "auth ok · veh ok · soc 80 (12 min) · send -", CHAIN)
+    runs = [
         scenario("send", Shell(ffi), constants, args.mock, eiffel,
                  "auth ok · veh ok · soc 80 (12 min) · send ok", CHAIN + SEND),
         scenario("follow-all", Shell(ffi, follow_all=True), constants, args.mock, eiffel,
@@ -191,6 +271,11 @@ def main():
         scenario("no-cookies", Shell(ffi, cookies=False), constants, args.mock, eiffel,
                  "send ok", None, "IDP cookie missing"),
     ]
+    results = [checked, *(ok for ok, _ in runs)]
+    if charge is None:
+        print("e2e plan        FAILED  no charge to plan from")
+        sys.exit(1)
+    results += plan_scenarios(ffi, charge, args.chargers.read_bytes())
     sys.exit(0 if all(results) else 1)
 
 

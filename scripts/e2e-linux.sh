@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end test on Linux: the Rust core, through its UniFFI bridge (Python
-# bindings), runs the whole Bluelink chain against the mock server.
+# bindings), runs the whole Bluelink chain against the mock server, then plans
+# a trip from the charge it read, on the charger file the app bundles.
 # Same command in CI and locally, from the repo root:
 #   scripts/e2e-linux.sh
 set -euo pipefail
@@ -28,5 +29,7 @@ for _ in $(seq 1 100); do
   sleep 0.1
 done
 
+scripts/fetch-chargers.sh "$OUT/chargers.txt"
 python3 -I scripts/e2e/linux_shell.py --bindings "$OUT/py" \
-  --constants "$OUT/constants.json" --mock "http://127.0.0.1:$PORT"
+  --constants "$OUT/constants.json" --mock "http://127.0.0.1:$PORT" \
+  --chargers "$OUT/chargers.txt"
