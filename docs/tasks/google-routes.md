@@ -7,6 +7,7 @@ Google Routes gives 2 or 3 alternatives with live traffic; the core compares the
 A Google Cloud project: billing card, key restricted to the app, daily quota below the free 5,000 traffic requests a month. He agreed to the card; the project does not exist yet. Core tests do not need it.
 
 ## To settle
+- Route through each planned stop and plan again if the detour is long: the charger file cannot know it (`docs/reference/chargers.md`).
 - Google's results may not be stored: fixtures are synthetic. MapKit is the fallback. TomTom is out (licence).
 - Valhalla on the phone (`Rallista/valhalla-mobile`), which step 4 needs to imitate the nav: size of the tiles for France and Europe, time for a few hundred routes, access to all costing options. Fallback: the user's NAS.
 - Weather source: not chosen. Open-Meteo refuses automatic page reading, its API terms are to be read first.

@@ -2,6 +2,11 @@
 
 One line each, newest first. Settled decisions are not reopened without new facts. Do not read it whole: `scripts/topic.sh TOPIC...` prints the lines that matter.
 
+- 2027-01-02 · chargers · The charger file says how a car gets in (streets, motorway area, which side), and the planner counts a measured cost for an exit: without it, one stop in the first plans was on the opposite carriageway, 20 km away.
+- 2027-01-02 · chargers · Powers in the file are what this car gets: Tesla's 250 kW posts count for 100 kW (400 V hardware, 800 V car).
+- 2027-01-02 · chargers · The file is published on a `data` branch with a single commit, not on `main`: no history to grow, an address the app can read, and last week's file stays when a run fails.
+- 2027-01-02 · chargers · Overpass replaces the Geofabrik extracts: one query of 42 MB for Europe instead of tens of GB a week.
+- 2027-01-02 · chargers · Open Charge Map stays out for France and central Europe (coverage measured, enough). Spain has an official file; Italy will probably need Open Charge Map.
 - 2027-01-02 · docs · One task, one conversation, which loads `CLAUDE.md`, `docs/STATE.md` and one task sheet only; the rest is filed by topic and read on demand. Sizes and links are checked by `scripts/docs-check.py`. Asked by the user.
 - 2027-01-01 · planner · The planner searches exactly (charge in half percents at every charger of the route) instead of using rules of thumb: it is fast enough, and can be checked against an exhaustive search. It minimises arrival time only; preferences (fewer stops, a given network) come later, if asked.
 - 2027-01-01 · planner · Consumption is a small physical model with two fitted constants (rolling, drag area) and one correction factor for the user's car, not a table: it extends to slope, wind and temperature, and step 5 has one number to learn.

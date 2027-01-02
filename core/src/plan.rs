@@ -76,9 +76,9 @@ pub enum PlanError {
 
 /// How far from the road a charger may be.
 const MAX_OFF_M: f64 = 3000.0;
-/// Streets are longer than the straight line, and slower than the route.
-const DETOUR_FACTOR: f64 = 1.3;
-const DETOUR_KMH: f64 = 40.0;
+/// Ramps, roundabouts and lights on the way to a charger. With the lengths of
+/// `charger.rs` it gives the 6.4 min measured on average for an exit.
+const DETOUR_KMH: f64 = 35.0;
 /// The car heats its battery on the way to a fast charger when it leaves with
 /// at least this charge (Kia's figure for the same platform), and needs about
 /// this long. Hyundai publishes no time; the press reports about 20 min, and a
@@ -107,7 +107,7 @@ pub fn plan(
     let mut places = vec![road.place(route, car, 0.0, 0.0)];
     places.extend(
         near.iter()
-            .map(|n| road.place(route, car, n.along_m, n.off_m)),
+            .map(|n| road.place(route, car, n.along_m, n.way_m)),
     );
     places.push(road.place(route, car, route.length_m(), 0.0));
     let last = places.len() - 1;
@@ -328,12 +328,11 @@ impl Road {
         before(values) + share * (values[section] - before(values))
     }
 
-    fn place(&self, route: &Route, car: Car, along_m: f64, off_m: f64) -> Place {
+    fn place(&self, route: &Route, car: Car, along_m: f64, length_m: f64) -> Place {
         let section = self
             .driven_m
             .partition_point(|&d| d < along_m)
             .min(self.driven_m.len() - 1);
-        let length_m = off_m * DETOUR_FACTOR;
         let (mut detour_pct, mut detour_s) = (0.0, 0.0);
         if length_m >= 1.0 {
             detour_s = length_m / (DETOUR_KMH / 3.6);
@@ -417,7 +416,7 @@ fn percent(wh: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::charger::tests::charger;
+    use crate::charger::{tests::charger, Access};
     use crate::route::tests::road;
 
     fn soc(soc: u8) -> Charge {
@@ -461,6 +460,21 @@ mod tests {
         assert!((6.0..9.0).contains(&(s.charge_s / 60.0)), "{s:?}");
         assert!((10.0..11.0).contains(&p.arrival_soc), "{p:?}");
         assert!(s.warm);
+    }
+
+    #[test]
+    fn a_motorway_area_beats_the_same_charger_behind_an_exit() {
+        let r = road(&[(450.0, 120.0)]);
+        let exit = Charger {
+            access: Access::Streets,
+            ..charger(250.0, 200.0, 300.0)
+        };
+        let p = go(&r, 90, &[exit.clone(), charger(247.0, 200.0, 300.0)]).expect("plan");
+        assert_eq!(p.stops.len(), 1);
+        assert_eq!(p.stops[0].charger, 1);
+        let only_exit = go(&r, 90, &[exit]).expect("plan");
+        let lost = only_exit.total_s() - p.total_s();
+        assert!((180.0..420.0).contains(&lost), "{lost}");
     }
 
     #[test]
@@ -549,13 +563,13 @@ mod tests {
     }
 
     fn detour(r: &Route, n: &Near) -> (f64, f64) {
-        let length_m = n.off_m * 1.3;
+        let length_m = n.way_m;
         if length_m < 1.0 {
             return (0.0, 0.0);
         }
         let s = Section {
             length_m,
-            duration_s: length_m / (40.0 / 3.6),
+            duration_s: length_m / (35.0 / 3.6),
             climb_m: 0.0,
             drop_m: 0.0,
             ..r.sections[0]

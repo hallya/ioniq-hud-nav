@@ -1,0 +1,31 @@
+hudnav-chargers 1
+built 2027-01-02
+france 13
+osm 12
+credit Base nationale des IRVE (transport.data.gouv.fr), Licence Ouverte 2.0; © OpenStreetMap contributors, ODbL 1.0 (openstreetmap.org/copyright)
+sha256 9af547d2c278b853d323cc3b81e40d70c82fab297acabb0b98c627f8d7382330
+3858377	-917022	50		edp Charge - ALM-00097/98
+4052099	-359437	100		DRIVECO - Alcobendas - Club El Estudiante
+4395922	473341	150		e-Totem - DASSIN Lemon Hôtel Avignon
+4506703	-46009	200	R	Electra A10 - Aire de Cézac (direction Paris)
+4521183	-17672	150		e-Totem - Mr. Bricolage Montguyon
+4562296	245727	300	r	Atlante - A89 - Aire de service du Chavanon (accessible dans les 2 sens)
+4728422	502230	300		ALLEGO - CASINO DIJON CHENOVE
+4777452	918641	150		EWE Go GmbH
+4799150	551280	100		Tesla - Val-de-Meuse, France
+4872935	422882	300	r	Shell- France Aire de Sommesous HW
+4907175	255298	300	R	Fastned Aire de Vémars Est
+4907318	255143	300	R	Fastned Aire de Vémars Ouest
+4912570	353790	300	R	TotalEnergies Charge Rapide - RELAIS TARDENOIS SUD
+4912686	353808	300	R	TotalEnergies Charge Rapide - RELAIS TARDENOIS NORD
+4924297	391867	350		IONITY Vrigny
+4963536	229293	400		Kallista-Yaway - Breteuil
+5115125	734361	50		Bergische Energie und Wasser GmbH
+5221625	-150408	100	L	Tesla Supercharger - Warwick - Northbound Supercharger
+5221648	-150480	50	L	Gridserve - Warwick
+5221919	-150162	180	L	Applegreen Electric - Warwick South
+5241014	970714	300		EnBW Energie Baden-Württemberg AG
+5299867	918119	50		enbw
+5353404	1146955	400	R	Autostrom plus GmbH - Plater Berg Ost
+5353807	1146850	400	R	Autostrom plus GmbH - Plater Berg West
+5380722	-166141	50		Pod Point
