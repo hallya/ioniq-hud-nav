@@ -2,6 +2,9 @@
 
 One line each, newest first. Settled decisions are not reopened without new facts. Do not read it whole: `scripts/topic.sh TOPIC...` prints the lines that matter.
 
+- 2027-01-02 · routes · Google is asked where the traffic is along the line, which leaves 1,000 free requests a month instead of the 5,000 noted on 2026-12-31: enough with a quota of 30 a day. Re-checks on the road (step 6) can do without and use the other 5,000.
+- 2027-01-02 · routes · Alternatives are ranked by arrival time only, charging included. Stops, arrival charge, warnings are shown, not weighed: the user decides.
+- 2027-01-02 · routes · The comparison is drawn on Apple's map (Google's European terms allow it) with "Google Maps" written next to it. Without a Google key the app compares the built-in route alone, so the whole screen works and is tested before the key exists.
 - 2027-01-02 · planner · A plan starts only from a charge the car reported, never from a made-up one, and always says how old it is. The core writes the plan's text, as it writes the Diagnostic line, so the same words are checked on Linux and on the screen.
 - 2027-01-02 · build · The charger file is bundled at build, not downloaded by the app: the weekly rebuild keeps it fresh, and planning works without a network. CI also runs on `try/**` branches, and `main` moves only once they are green.
 - 2027-01-02 · chargers · The charger file says how a car gets in (streets, motorway area, which side), and the planner counts a measured cost for an exit: without it, one stop in the first plans was on the opposite carriageway, 20 km away.
